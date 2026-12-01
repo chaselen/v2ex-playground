@@ -221,6 +221,13 @@ export interface TopicReplyReference {
 export interface TopicReply {
   /** 官方回复目标，缺失时不从正文推断 */
   parent?: TopicReplyReference
+  /** 树形缩进模式的服务端布局，同行缩进的续接仍可有独立回复目标 */
+  treeLayout?: {
+    order: number
+    indentedUnder?: string
+    join?: 'elbow' | 'straight'
+    showParentStrip?: boolean
+  }
   /** 官网提供的反向引用入口，可能包含当前页之外的回复 */
   answeredBy?: TopicReplyReference[]
   /** 回复id */

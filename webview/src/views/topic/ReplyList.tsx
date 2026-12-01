@@ -61,6 +61,9 @@ interface ReplyListProps {
   static?: boolean
 }
 
+/** 官网视觉缩进上限，逻辑层级仍用于折叠 */
+const MAX_TREE_INDENT = 4
+
 /** 七种官网布局共用的回复列表；话题页、预览和分享图使用相同关系与展示规则 */
 export default function ReplyList({
   replies,
@@ -82,9 +85,18 @@ export default function ReplyList({
   const [loadingTarget, setLoadingTarget] = useState(false)
   const [highlightedReply, setHighlightedReply] = useState<string>()
   const tree = useMemo(
-    () => (style === 'c' || style === 'd' ? buildReplyTree(replies) : []),
+    () => (style === 'c' || style === 'd' ? buildReplyTree(replies, style) : []),
     [replies, style]
   )
+  const treeParents = useMemo(() => {
+    const parents = new Map<string, string>()
+    if (style === 'd') {
+      for (const node of flattenReplyTree(tree)) {
+        for (const child of node.children) parents.set(child.replyId, node.replyId)
+      }
+    }
+    return parents
+  }, [tree, style])
   const byId = useMemo(() => new Map(replies.map(reply => [reply.replyId, reply])), [replies])
   const answeredReferences = useMemo(() => {
     const groups = new Map<string, Map<string, TopicReplyReference>>()
@@ -153,10 +165,10 @@ export default function ReplyList({
       return
     }
     const ancestors = new Set<string>()
-    let reply = byId.get(pendingTarget)
-    while (reply?.parent && !ancestors.has(reply.parent.replyId)) {
-      ancestors.add(reply.parent.replyId)
-      reply = byId.get(reply.parent.replyId)
+    let parentId = treeParents.get(pendingTarget)
+    while (parentId) {
+      ancestors.add(parentId)
+      parentId = treeParents.get(parentId)
     }
     setFolded(current => new Set([...current].filter(id => !ancestors.has(id))))
     let canceled = false
@@ -182,7 +194,7 @@ export default function ReplyList({
       canceled = true
       cancelAnimationFrame(frame)
     }
-  }, [pendingTarget, byId, loadingTarget])
+  }, [pendingTarget, byId, loadingTarget, treeParents])
 
   useLayoutEffect(() => {
     const root = container.current
@@ -207,6 +219,7 @@ export default function ReplyList({
         // 用户字体、徽章和换行会改变标题位置，按真实头像或用户名中心定位，而不是猜测行高
         const values = {
           '--tree-junction-y': top + rect.height / 2 + 0.5,
+          '--tree-straight-end': Math.max(0, top - 3),
           '--tree-line-top': top + rect.height + 3
         }
         for (const [name, value] of Object.entries(values)) {
@@ -412,7 +425,11 @@ export default function ReplyList({
     return {
       content: getReplyDisplayContent(
         reply.content,
-        (style === 'c' || style === 'd') && parent && byId.has(parent.replyId) ? parent : undefined
+        (style === 'c' || (style === 'd' && !reply.treeLayout)) &&
+          parent &&
+          byId.has(parent.replyId)
+          ? parent
+          : undefined
       ),
       beforeTime:
         style === 'c' && parent && grandparent && byId.has(grandparent.replyId)
@@ -422,6 +439,7 @@ export default function ReplyList({
         parent &&
         (style === 'a' ||
           ((style === 'c' || style === 'd') && external) ||
+          (style === 'd' && reply.treeLayout?.showParentStrip) ||
           (style === 'f' &&
             layout.parents[replies.findIndex(item => item.replyId === reply.replyId)] < 0))
           ? strip(parent)
@@ -468,7 +486,17 @@ export default function ReplyList({
     )
   }
 
-  function branch(node: TopicReplyNode, depth = 0): ReactNode {
+  function treeJoin(node: TopicReplyNode, depth: number) {
+    const layout = node.treeLayout
+    if (!showAvatar && depth > MAX_TREE_INDENT) {
+      // 同页引用沿同一根竖线排布，具体回复目标仍由引用条说明
+      if (!layout || (layout.showParentStrip && node.parent?.replyId === layout.indentedUnder))
+        return 'straight'
+    }
+    return layout ? layout.join : depth > 0 ? 'elbow' : undefined
+  }
+
+  function branch(node: TopicReplyNode, depth = 0, continuesParentLine = false): ReactNode {
     if (style === 'c') {
       const descendants = flattenReplyGroup(node.children)
       return (
@@ -482,10 +510,22 @@ export default function ReplyList({
     }
     const descendants = flattenReplyTree(node.children)
     const open = isStatic || !folded.has(node.replyId)
+    const join = treeJoin(node, depth)
+    const lastConnectedChild = node.children.reduce((last, child, index) => {
+      const childJoin = treeJoin(child, depth + 1)
+      return childJoin === 'elbow' || (!showAvatar && childJoin === 'straight') ? index : last
+    }, -1)
+    const branchClasses = [
+      'thread-branch',
+      join === 'elbow' && 'thread-branch--joined',
+      join === 'straight' && 'thread-branch--straight',
+      continuesParentLine && 'thread-branch--parent-line',
+      node.children.length > 0 && 'thread-branch--expandable'
+    ]
     return (
       <Collapsible
         key={node.replyId}
-        className={`thread-branch${depth > 0 ? ' thread-branch--joined' : ''}${node.children.length ? ' thread-branch--expandable' : ''}`}
+        className={branchClasses.filter(Boolean).join(' ')}
         open={open}
         onOpenChange={next => {
           if (!next) {
@@ -506,8 +546,8 @@ export default function ReplyList({
         }}
         style={
           {
-            '--thread-depth': depth,
-            '--thread-parent-depth': Math.max(depth - 1, 0)
+            '--thread-depth': Math.min(depth, MAX_TREE_INDENT),
+            '--thread-parent-depth': Math.min(Math.max(depth - 1, 0), MAX_TREE_INDENT)
           } as CSSProperties
         }
       >
@@ -540,7 +580,9 @@ export default function ReplyList({
               </CollapsibleTrigger>
             )}
             <CollapsibleContent className="thread-children" keepMounted={isStatic}>
-              {node.children.map(child => branch(child, depth + 1))}
+              {node.children.map((child, index) =>
+                branch(child, depth + 1, index < lastConnectedChild)
+              )}
             </CollapsibleContent>
           </>
         )}

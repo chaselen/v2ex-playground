@@ -5,17 +5,24 @@ export interface TopicReplyNode extends TopicReply {
   children: TopicReplyNode[]
 }
 
-/** 根据明确父回复编号构树；跨页目标、未来楼层和异常自引用保持顶层 */
-export function buildReplyTree(replies: TopicReply[]): TopicReplyNode[] {
+/** 树形模式优先采用官网顺序与缩进关系；其他布局按明确回复目标构树 */
+export function buildReplyTree(replies: TopicReply[], style?: ReplyThreadStyle): TopicReplyNode[] {
+  const useTreeLayout = style === 'd' && replies.every(reply => reply.treeLayout)
   const nodes = [...replies]
-    .sort((a, b) => Number(a.floor) - Number(b.floor))
+    .sort((a, b) =>
+      useTreeLayout ? a.treeLayout!.order - b.treeLayout!.order : Number(a.floor) - Number(b.floor)
+    )
     .map<TopicReplyNode>(reply => ({ ...reply, children: [] }))
-  const byId = new Map(nodes.map(node => [node.replyId, node]))
+  const byId = new Map<string, TopicReplyNode>()
   const roots: TopicReplyNode[] = []
   for (const node of nodes) {
-    const parent = byId.get(node.parent?.replyId || '')
-    if (parent && Number(parent.floor) < Number(node.floor)) parent.children.push(node)
+    const parent = byId.get(
+      (useTreeLayout ? node.treeLayout?.indentedUnder : node.parent?.replyId) || ''
+    )
+    if (parent && (useTreeLayout || Number(parent.floor) < Number(node.floor)))
+      parent.children.push(node)
     else roots.push(node)
+    byId.set(node.replyId, node)
   }
   return roots
 }

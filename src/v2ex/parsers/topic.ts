@@ -270,9 +270,11 @@ export function parseReplies($: cheerio.CheerioAPI): TopicReply[] {
       .find('.cell[id^="r_"], .reply-group, template')
       .filter((_, child) => !$(child).parents('.reply_content, .reply-quote').length)
       .remove()
-    own.find('.reply_content > .reply-at').each((_, span) => {
-      $(span).replaceWith($(span).contents())
-    })
+    if (style !== 'd') {
+      own.find('.reply_content > .reply-at').each((_, span) => {
+        $(span).replaceWith($(span).contents())
+      })
+    }
     const content =
       own
         .find('.reply_content')
@@ -335,9 +337,19 @@ export function parseReplies($: cheerio.CheerioAPI): TopicReply[] {
       if (ancestorId) parentIds.set(replyId, ancestorId)
     }
     if (style === 'd') {
-      const depth = Number(cell.attr('data-depth') || 0)
+      const depth = Number(cell.attr('data-depth') ?? NaN)
       if (Number.isInteger(depth) && depth >= 0 && depth <= depthStack.length) {
-        if (depth > 0 && !targetId) parentIds.set(replyId, depthStack[depth - 1])
+        const join = cell.children('.reply-tree-join').first()
+        const straight = join.hasClass('reply-tree-straight')
+        const indentedUnder = depth > 0 ? depthStack[depth - 1] : undefined
+        reply.treeLayout = {
+          order: replies.length,
+          indentedUnder,
+          join: join.length ? (straight ? 'straight' : 'elbow') : undefined,
+          showParentStrip: parentReference !== undefined
+        }
+        const linked = join.attr('data-for') || indentedUnder
+        if (!targetId && linked) parentIds.set(replyId, linked)
         depthStack.length = depth
         depthStack.push(replyId)
       }
@@ -355,7 +367,8 @@ export function parseReplies($: cheerio.CheerioAPI): TopicReply[] {
         userName: parent.userName,
         floor: parent.floor,
         url: `#r_${parent.replyId}`,
-        content: parent.content,
+        content:
+          reply.treeLayout?.showParentStrip && reply.parent ? reply.parent.content : parent.content,
         time: parent.time
       }
     }

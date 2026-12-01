@@ -3,6 +3,7 @@ import { load } from 'cheerio/slim'
 import { describe, expect, it } from 'vitest'
 import { parseReplies, parseReplyThreadStyle } from './topic'
 import type { ReplyThreadStyle } from '../types'
+import { buildReplyTree, flattenReplyTree } from '../../../webview/src/views/topic/replyTree'
 
 // 2026-11-16 真实话题 1257325；仅保留回复区，移除操作 token 与脚本
 const fixtures = JSON.parse(
@@ -38,11 +39,15 @@ describe('seven official reply layouts', () => {
         expect(reply).toMatchObject({
           floor: original.floor,
           userName: original.userName,
-          content: original.content,
           isOp: original.isOp,
           isMod: original.isMod,
           isPro: original.isPro
         })
+        const content = load(reply.content, {}, false)
+        content('.reply-at').each((_, element) => {
+          content(element).replaceWith(content(element).contents())
+        })
+        expect(content.html()).toBe(original.content)
         expect(reply.parent?.replyId).toBe(
           mode === 'off'
             ? undefined
@@ -57,6 +62,43 @@ describe('seven official reply layouts', () => {
       )
     })
   }
+  it('retains same-depth continuations, local strips and the server’s hidden mention markers', () => {
+    const render = (floor: number, depth: number, decorations = '', content = '正文') =>
+      `<div class="cell" id="r_${floor}" data-depth="${depth}">${decorations}<a class="dark">user${floor}</a><span class="no">${floor}</span><div class="reply_content">${content}</div></div>`
+    const replies = parseReplies(
+      load(`<div id="topic-replies"><div class="reply-threads reply-threads-d">
+        ${render(13, 0)}
+        ${render(14, 1, '<i class="reply-tree-join" data-for="13"></i>', '<span class="reply-at">@<a href="/member/user13">user13</a> </span>正文')}
+        ${render(19, 2, '<i class="reply-tree-join reply-tree-straight" data-for="14"></i>', '<div class="markdown_body"><p>@<a href="/member/user14">user14</a> <img src="emoji.png">正文</p></div>')}
+        ${render(29, 3, '<i class="reply-tree-join reply-tree-straight"></i>', '<div class="markdown_body"><p><span class="reply-at">@<a href="/member/user19">user19</a> </span>#19 正文</p></div>')}
+        ${render(68, 2, '<a class="reply-strip" href="#r_14"><span class="reply-strip-who">↩ user14 <span class="reply-quote-no">#14</span></span><span class="reply-strip-text">正文</span></a>')}
+        ${render(15, 0)}
+      </div></div>`)
+    )
+    const tree = buildReplyTree(replies, 'd')
+    expect(flattenReplyTree(tree).map(reply => reply.floor)).toEqual([
+      '13',
+      '14',
+      '19',
+      '29',
+      '68',
+      '15'
+    ])
+    const floor14 = tree[0].children[0]
+    const [floor19, floor68] = floor14.children
+    const [floor29] = floor19.children
+    expect([floor19, floor29, floor68].map(reply => reply.parent?.floor)).toEqual([
+      '14',
+      '19',
+      '14'
+    ])
+    expect(floor19.treeLayout?.join).toBe('straight')
+    expect(floor19.content).not.toContain('reply-at')
+    expect(floor29.content).toContain('class="reply-at"')
+    expect(floor68.treeLayout).toMatchObject({ showParentStrip: true, join: undefined })
+    expect(floor14.content).toContain('class="reply-at"')
+    expect(floor68.parent?.content).toBe('正文')
+  })
   it.each(['f', 'c', 'd'])(
     '%s: preserves page two and external parent links without reparenting',
     mode => {

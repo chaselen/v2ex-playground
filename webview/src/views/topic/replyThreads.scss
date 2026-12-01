@@ -211,6 +211,9 @@
     flex-wrap: wrap;
     gap: 6px 10px;
   }
+  .reply-content .reply-at {
+    display: none;
+  }
   .thread-children {
     position: relative;
     margin: 0;
@@ -220,7 +223,8 @@
 
   // 按官方头像几何定位：入线停在头像前，出线从头像下方开始，不跨过头像硬接
   .thread-branch--joined::before,
-  .thread-branch--joined:not(:last-child)::after,
+  .thread-branch--straight::before,
+  .thread-branch--parent-line::after,
   .thread-branch--expandable[data-open] > .reply-item::after {
     content: '';
     position: absolute;
@@ -234,14 +238,18 @@
     left: var(--tree-parent-x);
     width: calc(
       var(--tree-reach) + (1 - var(--tree-parent-one)) *
-        (var(--tree-reach-root) - var(--tree-reach)) - 3px + var(--tree-anchor-shift) -
-        var(--tree-incoming-trim, 0px)
+        (var(--tree-reach-root) - var(--tree-reach)) - 3px + var(--tree-anchor-shift)
     );
     height: var(--tree-junction-y, calc(var(--tree-top) + var(--tree-size) / 2 + 0.5px));
     border-bottom-width: 1px;
     border-bottom-left-radius: var(--tree-curve);
   }
-  .thread-branch--joined:not(:last-child)::after {
+  .thread-branch--straight::before {
+    top: 0;
+    left: calc(var(--tree-offset) + var(--tree-size) / 2 - var(--tree-anchor-shift));
+    height: var(--tree-straight-end, calc(var(--tree-top) - 3px));
+  }
+  .thread-branch--parent-line::after {
     top: 0;
     bottom: 0;
     left: var(--tree-parent-x);
@@ -301,14 +309,6 @@
   .thread-tree-line:is(:hover, :focus-visible) > .thread-tree-collapse-icon {
     opacity: 1;
   }
-  .thread-branch:has(> .thread-tree-line:is(:hover, :focus-visible)) {
-    > .reply-item::after,
-    > .thread-children > .thread-branch::before,
-    > .thread-children > .thread-branch::after {
-      border-color: var(--v2ex-link-fg);
-    }
-  }
-
   &.reply-thread-list--no-avatar {
     // 为用户名左侧的折叠按钮留出空间，避免按钮紧贴文字或被容器裁切
     --tree-pad: 12px;
@@ -316,15 +316,46 @@
     --tree-avatar: 16px;
     --tree-reach-root: 22px;
     --tree-anchor-shift: 20px;
-    .thread-tree-line {
-      top: calc(var(--tree-junction-y, calc(var(--tree-top) + var(--tree-size) / 2 + 0.5px)) - 8px);
-    }
     .thread-branch {
-      --tree-incoming-trim: 0px;
+      --tree-node-x: calc(var(--tree-size) / 2 - var(--tree-anchor-shift));
+      --tree-node-y: var(--tree-junction-y, calc(var(--tree-top) + var(--tree-size) / 2 + 0.5px));
     }
-    // 按钮出现时让入线停在圆心，由按钮背景遮住，避免右侧露出短线
-    .thread-branch:has(> .thread-tree-line:is(:hover, :focus-visible)) {
-      --tree-incoming-trim: 10px;
+    .thread-branch--joined::before {
+      width: calc(var(--tree-offset) + var(--tree-node-x) - var(--tree-parent-x) + 1px);
+    }
+    .thread-branch--straight::before {
+      height: var(--tree-node-y);
+    }
+    .thread-branch--expandable[data-open] > .reply-item::after {
+      top: var(--tree-node-y);
+    }
+    .thread-branch:is(.thread-branch--joined, .thread-branch--straight, .thread-branch--expandable)
+      > .reply-item::before {
+      content: '';
+      position: absolute;
+      z-index: 1;
+      top: calc(var(--tree-node-y) - 1px);
+      left: var(--tree-node-x);
+      width: 6px;
+      border-top: 1px solid var(--v2ex-border);
+      pointer-events: none;
+    }
+    .thread-tree-line {
+      z-index: 2;
+      top: calc(var(--tree-node-y) - 8px);
+    }
+  }
+  .thread-branch:has(> .thread-tree-line:is(:hover, :focus-visible)) {
+    > .reply-item::before,
+    > .reply-item::after,
+    > .thread-children > .thread-branch::before,
+    > .thread-children > .thread-branch::after,
+    > .thread-children > .thread-branch > .reply-item::before,
+    > .thread-children
+      > .thread-branch--straight.thread-branch--parent-line
+      .thread-branch--straight
+      > .reply-item::before {
+      border-color: var(--v2ex-link-fg);
     }
   }
 }
