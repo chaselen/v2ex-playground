@@ -356,11 +356,13 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
       signal.throwIfAborted()
       if (!summary.trim()) throw new Error('模型未返回总结，请重试或更换模型')
       clearTimeout(timer)
+      const usage = output.usage
       const result = {
         text: summary,
         model: model.name,
         coverage,
-        generatedAt: Date.now()
+        generatedAt: Date.now(),
+        ...(usage && { usage })
       }
       let saved = false
       try {

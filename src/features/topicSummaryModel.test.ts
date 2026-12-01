@@ -70,10 +70,123 @@ test('reads split SSE frames without including reasoning or metadata in the summ
     'data: [DONE]\n\n'
   ])
   const chunks = []
-  for await (const chunk of readModelStream(response, 'openai', text => chunks.push(text))) {
+  const stream = readModelStream(response, 'openai', text => chunks.push(text))
+  for await (const chunk of stream) {
     chunks.push(chunk)
   }
   expect(chunks).toEqual(['hidden', '首段', '末段'])
+  expect(stream.usage).toBeUndefined()
+})
+
+test('captures OpenAI usage from the final SSE chunk', async () => {
+  const usage = {
+    prompt_tokens: 120,
+    completion_tokens: 40,
+    total_tokens: 160,
+    prompt_tokens_details: {
+      text_tokens: 100,
+      audio_tokens: 0,
+      image_tokens: 20,
+      cached_tokens: 60,
+      cache_write_tokens: 20
+    },
+    completion_tokens_details: {
+      text_tokens: 25,
+      audio_tokens: 0,
+      reasoning_tokens: 10,
+      accepted_prediction_tokens: 5,
+      rejected_prediction_tokens: 5
+    }
+  }
+  const stream = readModelStream(
+    Readable.from([
+      'data: {"choices":[{"delta":{"content":"摘要"},"finish_reason":"stop"}]}\n\n',
+      `data: ${JSON.stringify({ choices: [], usage })}\n\n`,
+      'data: [DONE]\n\n'
+    ]),
+    'openai'
+  )
+  const chunks = []
+  for await (const chunk of stream) chunks.push(chunk)
+  expect(chunks).toEqual(['摘要'])
+  expect(stream.usage).toEqual({
+    input: 120,
+    output: 40,
+    total: 160,
+    inputDetails: { text: 100, audio: 0, image: 20, cacheRead: 60, cacheWrite: 20 },
+    outputDetails: {
+      text: 25,
+      audio: 0,
+      reasoning: 10,
+      acceptedPrediction: 5,
+      rejectedPrediction: 5
+    }
+  })
+})
+
+test('keeps OpenAI totals consistent when a compatible endpoint reports a conflicting total', async () => {
+  const stream = readModelStream(
+    Readable.from([
+      'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":99}}\n\n',
+      'data: [DONE]\n\n'
+    ]),
+    'openai'
+  )
+  await expect(stream.next()).resolves.toMatchObject({ done: true })
+  expect(stream.usage).toEqual({ input: 12, output: 4, total: 16 })
+})
+
+test('includes Anthropic cache reads and writes once using the latest cumulative counts', async () => {
+  const usage = {
+    input_tokens: 25,
+    output_tokens: 1,
+    cache_read_input_tokens: 50,
+    cache_creation_input_tokens: 30,
+    cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 20 }
+  }
+  const stream = readModelStream(
+    Readable.from([
+      `data: ${JSON.stringify({ type: 'message_start', message: { usage } })}\n\n`,
+      'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"摘要"}}\n\n',
+      'data: {"type":"message_delta","usage":{"cache_read_input_tokens":60,"output_tokens":4}}\n\n',
+      'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":8}}\n\n',
+      'data: {"type":"message_stop"}\n\n'
+    ]),
+    'anthropic'
+  )
+  const chunks = []
+  for await (const chunk of stream) chunks.push(chunk)
+  expect(chunks).toEqual(['摘要'])
+  expect(stream.usage).toEqual({
+    input: 115,
+    output: 8,
+    total: 123,
+    inputDetails: {
+      uncached: 25,
+      cacheRead: 60,
+      cacheWrite: 30,
+      cacheWrite5m: 10,
+      cacheWrite1h: 20
+    }
+  })
+})
+
+test('uses Anthropic cache-write duration counts when the aggregate is omitted', async () => {
+  const stream = readModelStream(
+    Readable.from([
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":12,"ephemeral_1h_input_tokens":20}}}}\n\n',
+      'data: {"type":"message_delta","usage":{"output_tokens":4}}\n\n',
+      'data: {"type":"message_stop"}\n\n'
+    ]),
+    'anthropic'
+  )
+  await expect(stream.next()).resolves.toMatchObject({ done: true })
+  expect(stream.usage).toEqual({
+    input: 32,
+    output: 4,
+    total: 36,
+    inputDetails: { uncached: 0, cacheWrite: 32, cacheWrite5m: 12, cacheWrite1h: 20 }
+  })
 })
 
 test('reports an incomplete SSE response after yielding available text', async () => {
@@ -138,10 +251,17 @@ test.each([
       messages: [
         { role: 'system', content: '总结' },
         { role: 'user', content: '话题文字' }
-      ]
+      ],
+      stream_options: { include_usage: true }
     },
-    events: 'data: {"choices":[{"delta":{"content":"本地摘要"}}]}\n\ndata: [DONE]\n\n',
-    progress: ['本地摘要']
+    events: [
+      'data: {"choices":[{"delta":{"content":"本地摘要"},"finish_reason":"stop"}]}',
+      'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}}',
+      'data: [DONE]',
+      ''
+    ].join('\n\n'),
+    progress: ['本地摘要'],
+    usage: { input: 9, output: 4, total: 13 }
   },
   {
     protocol: 'anthropic' as const,
@@ -149,15 +269,18 @@ test.each([
     headers: { 'x-api-key': 'fixture-key', 'anthropic-version': '2023-06-01' },
     body: { system: '总结', max_tokens: 2048, messages: [{ role: 'user', content: '话题文字' }] },
     events: [
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":1}}}',
       'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"thinking","thinking":""}}',
       'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"分析"}}',
       'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}',
       'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"text","text":"本地"}}',
       'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"摘要"}}',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}',
       'event: message_stop\ndata: {"type":"message_stop"}',
       ''
     ].join('\n\n'),
-    progress: ['', '分析', '本地', '摘要']
+    progress: ['', '分析', '本地', '摘要'],
+    usage: { input: 12, output: 4, total: 16, inputDetails: { uncached: 12 } }
   }
 ])('streams $protocol requests to a local compatible endpoint', async fixture => {
   let request
@@ -198,6 +321,7 @@ test.each([
       progress.push(chunk)
     }
     expect(progress).toEqual(fixture.progress)
+    expect(stream.usage).toEqual(fixture.usage)
     expect(request).toEqual({
       method: 'POST',
       path: fixture.path,
@@ -210,6 +334,102 @@ test.each([
     )
   }
 })
+
+test.each([
+  {
+    status: 400,
+    error: { error: { code: 'unsupported_parameter', param: 'stream_options.include_usage' } },
+    retry: true
+  },
+  {
+    status: 400,
+    error: 'Bad request: json: unknown field "stream_options"',
+    retry: true
+  },
+  {
+    status: 422,
+    error: { detail: [{ loc: ['body', 'stream_options'], type: 'extra_forbidden' }] },
+    retry: true
+  },
+  {
+    status: 422,
+    error: { error: { message: 'Unrecognized request argument supplied: include_usage' } },
+    retry: true,
+    rejectRetry: true
+  },
+  {
+    status: 400,
+    error: { error: { message: 'Unsupported model; received stream_options' } },
+    retry: false
+  },
+  {
+    status: 429,
+    error: { error: { message: 'Unknown parameter: stream_options' } },
+    retry: false
+  }
+])(
+  'falls back only for an explicit usage option rejection ($status, retry: $retry)',
+  async fixture => {
+    const requests: unknown[] = []
+    const server = createServer(async (incoming, response) => {
+      const chunks = []
+      for await (const chunk of incoming) chunks.push(chunk)
+      requests.push(JSON.parse(Buffer.concat(chunks).toString()))
+      if (requests.length === 1 || fixture.rejectRetry) {
+        const plainText = typeof fixture.error === 'string'
+        response.writeHead(fixture.status, {
+          'Content-Type': plainText ? 'text/plain' : 'application/json'
+        })
+        response.end(plainText ? fixture.error : JSON.stringify(fixture.error))
+        return
+      }
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.end('data: {"choices":[{"delta":{"content":"摘要"}}]}\n\ndata: [DONE]\n\n')
+    })
+    server.listen(0, '127.0.0.1')
+    try {
+      await once(server, 'listening')
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Expected a local port')
+      const model = await createTopicSummaryModel(
+        {
+          protocol: 'openai',
+          endpoint: `http://127.0.0.1:${address.port}/v1/chat/completions`,
+          model: 'fixture-model'
+        },
+        new AbortController().signal
+      )
+      const result = model.stream({ instructions: '总结', source: '话题文字' })
+      if (fixture.retry && !fixture.rejectRetry) {
+        const stream = await result
+        const pieces = []
+        for await (const piece of stream) pieces.push(piece)
+        expect(pieces).toEqual(['摘要'])
+        expect(stream.usage).toBeUndefined()
+      } else {
+        await expect(result).rejects.toThrow(
+          fixture.status === 429 ? '服务请求受限' : `HTTP ${fixture.status}`
+        )
+      }
+      const body = {
+        model: 'fixture-model',
+        stream: true,
+        messages: [
+          { role: 'system', content: '总结' },
+          { role: 'user', content: '话题文字' }
+        ]
+      }
+      expect(requests).toEqual([
+        { ...body, stream_options: { include_usage: true } },
+        ...(fixture.retry ? [body] : [])
+      ])
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close(error => (error ? reject(error) : resolve()))
+      )
+    }
+  }
+)
 
 test.each(['https://example.test/anthropic', 'https://example.test/anthropic/v1/'])(
   'resolves the Messages endpoint from %s',

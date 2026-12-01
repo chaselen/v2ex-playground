@@ -100,6 +100,33 @@ export interface TopicSummaryCoverage {
   truncated: boolean
 }
 
+/** 小计内由服务报告的 token 明细 */
+export type TopicSummaryTokenDetails = Partial<
+  Record<
+    | 'text'
+    | 'audio'
+    | 'image'
+    | 'uncached'
+    | 'cacheRead'
+    | 'cacheWrite'
+    | 'cacheWrite5m'
+    | 'cacheWrite1h'
+    | 'reasoning'
+    | 'acceptedPrediction'
+    | 'rejectedPrediction',
+    number
+  >
+>
+
+/** 模型返回的本次生成 token 用量，总数为输入与输出之和 */
+export interface TopicSummaryUsage {
+  input: number
+  output: number
+  total: number
+  inputDetails?: TopicSummaryTokenDetails
+  outputDetails?: TopicSummaryTokenDetails
+}
+
 /** 成功生成的总结及其来源信息 */
 export interface TopicSummaryResult {
   text: string
@@ -107,6 +134,8 @@ export interface TopicSummaryResult {
   coverage: TopicSummaryCoverage
   /** 生成完成的时间戳（毫秒），旧缓存可能没有此字段 */
   generatedAt?: number
+  /** 模型返回的 token 用量，旧缓存或服务未提供时没有此字段 */
+  usage?: TopicSummaryUsage
 }
 
 export type TopicSummaryUpdate =

@@ -156,13 +156,53 @@
 }
 
 .summaryTime,
-.coverage {
+.coverage,
+.usage {
   cursor: default;
 }
 
-.summaryTime {
+.summaryTime,
+.usage {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
+}
+
+.usageBreakdown {
+  display: grid;
+  gap: 3px;
+  min-inline-size: min(150px, calc(100vw - 36px));
+  margin: 0;
+  padding: 2px 3px;
+
+  > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+
+  dd {
+    margin: 0;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.usageSubtotal {
+  font-weight: 600;
+
+  &:not(:first-child) {
+    margin-block-start: 3px;
+    padding-block-start: 6px;
+    border-block-start: 1px solid var(--v2ex-border);
+  }
+}
+
+.usageDetail dt {
+  padding-inline-start: 10px;
+}
+
+.usageCacheDuration dt {
+  padding-inline-start: 20px;
 }
 
 .result:global(.topic-content) {

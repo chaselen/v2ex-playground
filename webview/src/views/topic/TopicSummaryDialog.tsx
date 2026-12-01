@@ -17,7 +17,9 @@ import type {
   TopicPanelRpcCommands,
   TopicPanelWebviewEvents,
   TopicSummaryCoverage,
-  TopicSummaryResult
+  TopicSummaryResult,
+  TopicSummaryTokenDetails,
+  TopicSummaryUsage
 } from '@extension/shared/topicView'
 import styles from './TopicSummaryDialog.module.scss'
 
@@ -59,6 +61,64 @@ function formatDuration(durationMs: number) {
   if (seconds < 60) return `${seconds} 秒`
   const remainder = seconds % 60
   return `${Math.floor(seconds / 60)} 分${remainder ? ` ${remainder} 秒` : '钟'}`
+}
+
+function formatTokenCount(count: number) {
+  return count.toLocaleString('zh-CN')
+}
+
+const tokenDetailLabels = {
+  uncached: '未缓存',
+  cacheRead: '读取缓存',
+  cacheWrite: '写入缓存',
+  cacheWrite5m: '5 分钟',
+  cacheWrite1h: '1 小时',
+  text: '文本',
+  audio: '音频',
+  image: '图像',
+  reasoning: '推理',
+  acceptedPrediction: '接受的预测',
+  rejectedPrediction: '拒绝的预测'
+} satisfies Record<keyof TopicSummaryTokenDetails, string>
+
+function renderTokenDetails(details: TopicSummaryTokenDetails | undefined) {
+  if (!details) return null
+  return (Object.keys(tokenDetailLabels) as (keyof TopicSummaryTokenDetails)[]).map(key => {
+    const count = details[key]
+    if (count === undefined) return null
+    const isCacheDuration = key === 'cacheWrite5m' || key === 'cacheWrite1h'
+    return (
+      <div key={key} className={isCacheDuration ? styles.usageCacheDuration : styles.usageDetail}>
+        <dt>{tokenDetailLabels[key]}</dt>
+        <dd>{formatTokenCount(count)}</dd>
+      </div>
+    )
+  })
+}
+
+function SummaryUsage({ usage }: { usage: TopicSummaryUsage }) {
+  return (
+    <Tooltip
+      content={
+        <dl className={styles.usageBreakdown} aria-label="Token 用量">
+          <div className={styles.usageSubtotal}>
+            <dt>输入小计</dt>
+            <dd>{formatTokenCount(usage.input)}</dd>
+          </div>
+          {renderTokenDetails(usage.inputDetails)}
+          <div className={styles.usageSubtotal}>
+            <dt>输出小计</dt>
+            <dd>{formatTokenCount(usage.output)}</dd>
+          </div>
+          {renderTokenDetails(usage.outputDetails)}
+        </dl>
+      }
+    >
+      <span className={styles.usage} tabIndex={0}>
+        消耗 {formatTokenCount(usage.total)} tokens
+      </span>
+    </Tooltip>
+  )
 }
 
 const copyFormats = ['Markdown', '纯文本'] as const
@@ -384,6 +444,12 @@ export default function TopicSummaryDialog({
                         <>
                           <SummaryTime timestamp={generatedAt} />
                           生成
+                        </>
+                      )}
+                      {displayedResult.usage && (
+                        <>
+                          {' · '}
+                          <SummaryUsage usage={displayedResult.usage} />
                         </>
                       )}
                       {newReplies > 0 && <> · 较生成时多 {newReplies} 条回复</>}
