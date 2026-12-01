@@ -718,7 +718,7 @@ export default function TopicDetailView({
                 )}
                 <span className="thread-mode-label">
                   当前模式：{replyThreadStyleLabels[topic.replyThreadStyle]}
-                  <Tooltip content="前往官网设置回复显示方式" side="bottom">
+                  <Tooltip content="前往官网设置回复显示方式" side="top">
                     <a
                       className="thread-mode-settings"
                       href={resolveWebviewUrl('https://www.v2ex.com/settings#reply_thread_style')}

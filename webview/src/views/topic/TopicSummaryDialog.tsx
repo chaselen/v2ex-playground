@@ -99,6 +99,7 @@ function renderTokenDetails(details: TopicSummaryTokenDetails | undefined) {
 function SummaryUsage({ usage }: { usage: TopicSummaryUsage }) {
   return (
     <Tooltip
+      side="bottom"
       content={
         <dl className={styles.usageBreakdown} aria-label="Token 用量">
           <div className={styles.usageSubtotal}>
@@ -458,7 +459,10 @@ export default function TopicSummaryDialog({
                 </div>
               </div>
               {displayedCoverage && (
-                <Tooltip content="从第 1 页起按楼层顺序纳入文字回复，最多读取前 3 页。重复回复只计一次，纯图片等没有文字的回复会跳过。每条最多取前 4000 个字符，剩余输入空间不足以容纳下一条时停止。">
+                <Tooltip
+                  side="bottom"
+                  content="从第 1 页起按楼层顺序纳入文字回复，最多读取前 3 页。重复回复只计一次，纯图片等没有文字的回复会跳过。每条最多取前 4000 个字符，剩余输入空间不足以容纳下一条时停止。"
+                >
                   <span className={styles.coverage} tabIndex={0}>
                     <ListChecks size={16} aria-hidden="true" />
                     <span>
