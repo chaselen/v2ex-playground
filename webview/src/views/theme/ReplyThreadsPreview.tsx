@@ -83,6 +83,7 @@ export default function ReplyThreadsPreview() {
                   {decorations.beforeTime}
                   <span className="time">{reply.time}</span>
                   {decorations.meta}
+                  {decorations.afterThanks}
                   <span className="floor">#{reply.floor}</span>
                 </div>
                 {decorations.before}

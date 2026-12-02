@@ -40,6 +40,7 @@ export interface ReplyDecorations {
   before?: ReactNode
   beforeTime?: ReactNode
   meta?: ReactNode
+  afterThanks?: ReactNode
   after?: ReactNode
 }
 
@@ -412,7 +413,6 @@ export default function ReplyList({
     const grandparent = parent && byId.get(parent.replyId)?.parent
     const answeredBy = answeredReferences.get(reply.replyId) || []
     let meta: ReactNode
-    if (style === 'b' && parent) meta = chip(parent)
     if (style === 'f' && parent) {
       const station = layout.stations.find(item => replies[item.row].replyId === reply.replyId)
       if (
@@ -447,6 +447,7 @@ export default function ReplyList({
             ? quote(parent)
             : undefined,
       meta,
+      afterThanks: style === 'b' && parent ? chip(parent) : undefined,
       after:
         answeredBy.length > 0 ? (
           <div className="thread-answered">

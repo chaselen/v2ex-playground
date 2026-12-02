@@ -497,6 +497,7 @@ export default function TopicShareDialog({
                 {thankCount}
               </span>
             )}
+            {decorations.afterThanks}
           </>
         }
         actions={<span className="floor">{reply.floor}</span>}

@@ -343,6 +343,7 @@ export default function TopicDetailView({
                 {reply.thanks}
               </span>
             )}
+            {decorations.afterThanks}
           </>
         }
         actions={
