@@ -13,15 +13,12 @@ import {
   Info,
   RefreshCw,
   Reply,
-  Settings,
   Share2,
   Sparkles,
   Tag,
   UserRound
 } from 'lucide-react'
 import EnhancedHtmlContent from '@/components/EnhancedHtmlContent'
-import { handleWebviewLinkClick } from '@/core/linkNavigation'
-import { resolveWebviewUrl } from '@/core/vscode'
 import NodeButton from '@/components/NodeButton'
 import UserBadge from '@/components/UserBadge'
 import TimeWithSource from '@/components/TimeWithSource'
@@ -71,6 +68,8 @@ export interface TopicDetailViewProps {
   onTopicPreview: OpenTopicPreview
   /** 主面板作者操作入口 */
   authorActions?: ReactNode
+  /** 主面板回复列表模式切换入口 */
+  replyThreadStyleControl?: ReactNode
   /** 打开话题分享图 */
   onShare?: () => void
   /** 打开话题 AI 总结 */
@@ -94,7 +93,8 @@ export default function TopicDetailView({
   onShare,
   onSummarize,
   hasCachedSummary,
-  authorActions
+  authorActions,
+  replyThreadStyleControl
 }: TopicDetailViewProps) {
   const { topic, showImages, showAvatar, canOperate } = controller
   const [infoTopicId, setInfoTopicId] = useState<number>()
@@ -717,19 +717,11 @@ export default function TopicDetailView({
                 {loadingReplyPage && (
                   <Spinner className="reply-loading-spinner" aria-label="加载回复" />
                 )}
-                <span className="thread-mode-label">
-                  当前模式：{replyThreadStyleLabels[topic.replyThreadStyle]}
-                  <Tooltip content="前往官网设置回复显示方式" side="top">
-                    <a
-                      className="thread-mode-settings"
-                      href={resolveWebviewUrl('https://www.v2ex.com/settings#reply_thread_style')}
-                      aria-label="前往官网设置回复显示方式"
-                      onClick={event => handleWebviewLinkClick(event)}
-                    >
-                      <Settings aria-hidden="true" />
-                    </a>
-                  </Tooltip>
-                </span>
+                {replyThreadStyleControl ?? (
+                  <span className="thread-mode-label">
+                    当前模式：{replyThreadStyleLabels[topic.replyThreadStyle]}
+                  </span>
+                )}
               </div>
             </div>
           )}

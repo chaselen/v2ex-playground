@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio/slim'
-import type { AxiosResponse } from 'axios'
+import { isAxiosError, type AxiosResponse } from 'axios'
 import picomatch from 'picomatch'
 import { getConfigUrl, getResponseUrl, isV2exSessionUrl } from '../clientUtils'
 import {
@@ -10,7 +10,9 @@ import {
   parseIgnoredTopicIds,
   parseIgnoredNodeCount,
   parseOnlineCount,
-  parseAccountTopics
+  parseAccountTopics,
+  parseReplyThreadSettingsForm,
+  parseSelectedReplyThreadStyle
 } from '../parsers/account'
 import { parseBalance, parseLatestDailySignInReward } from '../parsers/balance'
 import { parseNotifications } from '../parsers/notification'
@@ -28,6 +30,7 @@ import {
   type DailySignInStatus,
   type FollowingMember,
   type OnlineCountChangedHandler,
+  type ReplyThreadStyle,
   type Topic,
   type V2exNotification
 } from '../types'
@@ -52,6 +55,9 @@ const MAX_DAILY_SIGN_IN_REWARD_PAGES = 5
 
 /** V2EX 账户内容领域服务 */
 export class AccountService {
+  /** 同一会话串行读取与提交设置表单 */
+  private savingReplyThreadStyle = false
+
   /** 缓存的账户概览 */
   private accountOverview?: AccountOverview
   /** 缓存的在线人数 */
@@ -169,6 +175,60 @@ export class AccountService {
   async getIgnoredNodeCount(): Promise<number> {
     const { data: html } = await this.session.get<string>('/settings/block')
     return parseIgnoredNodeCount(html)
+  }
+
+  /** 仅更改官网设置表单中的 reply_thread_style */
+  async updateReplyThreadStyle(style: ReplyThreadStyle): Promise<void> {
+    const loginIdentity = getLoginIdentity(this.session)
+    if (!loginIdentity) throw new LoginRequiredError('请先登录 V2EX')
+    if (this.savingReplyThreadStyle) throw new Error('正在保存回复列表模式，请稍后再试')
+
+    this.savingReplyThreadStyle = true
+    try {
+      const path = '/settings'
+      const { data: html } = await this.session.get<string>(path, {
+        headers: { 'Cache-Control': 'no-cache' }
+      })
+      if (getLoginIdentity(this.session) !== loginIdentity) {
+        throw new LoginRequiredError('登录会话已变更，请重新操作')
+      }
+      const form = parseReplyThreadSettingsForm(cheerio.load(html))
+      if (!form) throw new Error('无法读取官网的回复列表模式设置')
+      if (!form.styles.includes(style)) throw new Error('无效的回复列表模式')
+      if (form.currentStyle === style) return
+
+      // 官网保存整张表单，其他设置沿用刚读取的值，包括未勾选控件的省略规则
+      form.fields.set('reply_thread_style', style)
+      const response = await this.session.post<string>(path, form.fields, {
+        headers: { Origin: this.session.baseUrl, Referer: `${this.session.baseUrl}${path}` }
+      })
+      if (getLoginIdentity(this.session) !== loginIdentity) {
+        throw new LoginRequiredError('登录会话已变更，请重新操作')
+      }
+      const url = new URL(getResponseUrl(response, this.session.baseUrl))
+      if (!isV2exSessionUrl(url)) {
+        throw new Error('保存后收到异常跳转，无法读取官网的回复列表模式')
+      }
+      const $ = cheerio.load(response.data)
+      const problem = $('#Main .problem').first().text().trim()
+      if (problem) throw new Error(problem)
+      const selectedStyle = url.pathname === path ? parseSelectedReplyThreadStyle($) : undefined
+      if (selectedStyle === style) return
+
+      const message = $('#Main .message').first().text().trim()
+      if (message) throw new Error(message)
+      if (selectedStyle) {
+        throw new Error('官网返回的回复列表模式没有切换，请稍后再试')
+      }
+      throw new Error('保存后未能从官网响应读取回复列表模式，请刷新话题核对')
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 429) {
+        throw new Error('V2EX 暂时限制请求频率，请稍后再试（HTTP 429）')
+      }
+      throw error
+    } finally {
+      this.savingReplyThreadStyle = false
+    }
   }
 
   /** 清除当前账户的全部忽略节点 */

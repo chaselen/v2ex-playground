@@ -27,6 +27,10 @@ export interface SelectProps {
   options: SelectOption[]
   /** 允许清空选择，清空时通过 onValueChange 返回空字符串 */
   clearable?: boolean
+  /** 触发器与菜单按最宽选项定宽，并在末端对齐 */
+  fitContent?: boolean
+  /** 选中项使用勾选标记或整行高亮 */
+  selectionIndicator?: 'check' | 'highlight'
   /** 是否禁用 */
   disabled?: boolean
   /** 无障碍名称 */
@@ -42,6 +46,8 @@ export function Select({
   className,
   size = 'default',
   clearable = false,
+  fitContent = false,
+  selectionIndicator = 'check',
   defaultValue,
   disabled,
   options,
@@ -53,6 +59,7 @@ export function Select({
   const [internalValue, setInternalValue] = useState(defaultValue ?? '')
   const currentValue = value ?? internalValue
   const canClear = clearable && !!currentValue && !disabled
+  const selectedValue = <SelectPrimitive.Value placeholder={placeholder} />
 
   function changeValue(nextValue: string) {
     if (value === undefined) setInternalValue(nextValue)
@@ -69,6 +76,7 @@ export function Select({
       <span
         className={mergeClassNames(
           'v2ex-clearable-select v2ex-select-container',
+          fitContent && 'v2ex-select-container--fit-content',
           canClear && 'v2ex-clearable-select--active',
           className
         )}
@@ -77,7 +85,18 @@ export function Select({
           className={mergeClassNames('v2ex-select', `v2ex-select--${size}`)}
           {...props}
         >
-          <SelectPrimitive.Value placeholder={placeholder} />
+          {fitContent && options.length > 0 ? (
+            <span className="v2ex-select__value-grid">
+              {selectedValue}
+              {options.map(option => (
+                <span key={option.value} className="v2ex-select__sizing-label" aria-hidden="true">
+                  {option.label}
+                </span>
+              ))}
+            </span>
+          ) : (
+            selectedValue
+          )}
           <SelectPrimitive.Icon className="v2ex-select__icon">
             <ChevronDown aria-hidden="true" />
           </SelectPrimitive.Icon>
@@ -88,10 +107,17 @@ export function Select({
         <SelectPrimitive.Positioner
           className="v2ex-floating-positioner"
           alignItemWithTrigger={false}
+          align={fitContent ? 'end' : undefined}
           sideOffset={4}
           collisionPadding={8}
         >
-          <SelectPrimitive.Popup className="v2ex-select__content">
+          <SelectPrimitive.Popup
+            className={mergeClassNames(
+              'v2ex-select__content',
+              fitContent && 'v2ex-select__content--fit-content',
+              selectionIndicator === 'highlight' && 'v2ex-select__content--highlight-selection'
+            )}
+          >
             <SelectPrimitive.List className="v2ex-select__viewport">
               {options.map(option => (
                 <SelectPrimitive.Item
@@ -100,9 +126,11 @@ export function Select({
                   value={option.value}
                   disabled={option.disabled}
                 >
-                  <SelectPrimitive.ItemIndicator className="v2ex-select__indicator">
-                    <Check aria-hidden="true" />
-                  </SelectPrimitive.ItemIndicator>
+                  {selectionIndicator === 'check' && (
+                    <SelectPrimitive.ItemIndicator className="v2ex-select__indicator">
+                      <Check aria-hidden="true" />
+                    </SelectPrimitive.ItemIndicator>
+                  )}
                   <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
                 </SelectPrimitive.Item>
               ))}

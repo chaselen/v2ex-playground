@@ -15,7 +15,8 @@ import type {
   TopicManagementAction,
   TopicManagementState,
   TopicSyntax,
-  TopicReplyPostResult
+  TopicReplyPostResult,
+  ReplyThreadStyle
 } from '../v2ex/types'
 export type { MemberInfo } from '../v2ex/types'
 
@@ -209,6 +210,8 @@ export interface TopicPanelRpcCommands
   thankTopicReply(payload: ThankTopicReplyInput): TopicDetail
   /** 加载当前话题回复页并返回最新详情 */
   loadReplyPage(replyPage: number): TopicDetail | undefined
+  /** 保存账号回复列表模式，并重新加载当前回复页 */
+  updateReplyThreadStyle(style: ReplyThreadStyle): { refreshError?: string }
   /** 加载用户快速信息 */
   loadMemberQuickInfo(username: string): MemberQuickInfo
   /**

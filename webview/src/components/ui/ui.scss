@@ -1001,6 +1001,26 @@
   }
 }
 
+.v2ex-select__value-grid {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  > span {
+    grid-area: 1 / 1;
+  }
+
+  > :not(.v2ex-select__sizing-label) {
+    contain: inline-size;
+  }
+}
+
+.v2ex-select__sizing-label {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
 .v2ex-select__icon {
   display: inline-flex;
   flex: none;
@@ -1030,6 +1050,12 @@
   padding: 4px;
 }
 
+.v2ex-select__content--fit-content {
+  width: max-content;
+  min-width: min(var(--anchor-width), var(--available-width));
+  max-width: var(--available-width);
+}
+
 .v2ex-select__item {
   position: relative;
   display: flex;
@@ -1049,6 +1075,20 @@
   &[data-disabled] {
     color: var(--v2ex-disabled-fg);
     opacity: 0.72;
+  }
+}
+
+.v2ex-select__content--highlight-selection .v2ex-select__item {
+  padding-inline-start: 8px;
+
+  &[data-selected] {
+    color: var(--v2ex-menu-selection-fg);
+    background: var(--v2ex-menu-selection-bg);
+  }
+
+  &[data-highlighted]:not([data-selected]) {
+    color: var(--v2ex-menu-fg);
+    background: color-mix(in srgb, var(--v2ex-menu-selection-bg) 35%, transparent);
   }
 }
 
@@ -2239,6 +2279,11 @@
 
 .v2ex-select-container {
   width: 100%;
+
+  &--fit-content {
+    width: fit-content;
+    max-width: 100%;
+  }
 }
 
 // 清除按钮与触发器为兄弟节点，避免嵌套按钮和误触发选择流程

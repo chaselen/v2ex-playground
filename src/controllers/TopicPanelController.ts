@@ -3,6 +3,7 @@ import { AccountRestrictedError, LoginRequiredError, TopicDetail, isGenericV2exI
 import vscode from 'vscode'
 import { getV2exNodeAvatarUrl } from '@/shared/nodeAvatars'
 import type {
+  ReplyThreadStyle,
   TopicContentAction,
   TopicContentInput,
   TopicManagementAction,
@@ -122,6 +123,7 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
   /** 全页加载、刷新和回复翻页共用同一个请求顺序 */
   private topicPageRequestId = 0
   private pendingReplyPage?: { page: number; addEntry: boolean }
+  private replyThreadStyleRevision = 0
   private readonly shareImageLoader: TopicShareImageLoader
   private summaryRequest?: { id: string; abort: AbortController }
 
@@ -262,6 +264,19 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
   /** 刷新话题 */
   async rpc_refresh() {
     await this.loadTopicPage('full')
+  }
+
+  /** 保存账号回复列表模式，在当前回复页重新读取官网布局 */
+  async rpc_updateReplyThreadStyle(style: ReplyThreadStyle) {
+    await G.V2ex.account.updateReplyThreadStyle(style)
+    this.replyThreadStyleRevision++
+    try {
+      await this.loadTopicPage('background')
+      return {}
+    } catch (err) {
+      logger.error('回复列表模式保存后刷新失败', err, { topicId: this.topicId })
+      return { refreshError: '回复列表模式已保存，当前回复页加载失败，请刷新查看' }
+    }
   }
 
   rpc_getTopicSummaryTarget() {
@@ -653,23 +668,23 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
     const replyPage = normalizeReplyPage(target.replyPage)
 
     await task(topicId)
-    const detail = await G.V2ex.topics.getDetail(topicId, replyPage)
+    while (true) {
+      // 模式保存前发出的详情请求可能带回旧布局，重新读取时保留已经完成的写操作
+      const styleRevision = this.replyThreadStyleRevision
+      const detail = await G.V2ex.topics.getDetail(topicId, replyPage)
+      if (styleRevision !== this.replyThreadStyleRevision) continue
 
-    if (topicId === this.topicId) {
-      if (replyPage === this.detail.replyCurrentPage) {
-        this.detail = detail
-        this.render(detail)
-      } else {
-        const panelDetail = await G.V2ex.topics.getDetail(
-          this.topicId,
-          this.detail.replyCurrentPage
-        )
+      if (topicId === this.topicId) {
+        const panelPage = this.detail.replyCurrentPage
+        const panelDetail =
+          replyPage === panelPage ? detail : await G.V2ex.topics.getDetail(this.topicId, panelPage)
+        if (styleRevision !== this.replyThreadStyleRevision) continue
         this.detail = panelDetail
         this.render(panelDetail)
       }
-    }
 
-    return detail
+      return detail
+    }
   }
 
   /** 刷新跟随正在请求的回复页，只有最新请求可以写回主面板 */

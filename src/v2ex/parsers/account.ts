@@ -4,6 +4,46 @@ import { parsePagerTotalPage } from './common'
 import { parseTopicListCells } from './topic'
 import type { AccountOverview, FollowingMember, Topic } from '../types'
 
+const replyThreadStyleOptions =
+  '#reply_thread_style input[type="radio"][name="reply_thread_style"]:enabled'
+
+/** 读取设置页中当前选中的回复模式 */
+export function parseSelectedReplyThreadStyle($: cheerio.CheerioAPI): string | undefined {
+  const selected = $('#Main form[action="/settings"][method="post"]')
+    .find(replyThreadStyleOptions)
+    .filter('[checked]')
+  if (selected.length === 1) return selected.attr('value')
+}
+
+/** 读取官网回复模式所在的设置表单，保留其他控件的实际提交值 */
+export function parseReplyThreadSettingsForm($: cheerio.CheerioAPI) {
+  const form = $('#Main form[action="/settings"][method="post"]').has('#reply_thread_style')
+  if (form.length !== 1) return
+
+  // 官网复选框省略 value，浏览器提交勾选项时使用 on
+  form.find('input[type="checkbox"]:not([value])').attr('value', 'on')
+  const fields = new URLSearchParams()
+  for (const { name, value } of form.serializeArray()) fields.append(name, value)
+
+  const styles = form
+    .find(replyThreadStyleOptions)
+    .toArray()
+    .map(element => $(element).attr('value'))
+  const [currentStyle, ...extraStyles] = fields.getAll('reply_thread_style')
+  const [once, ...extraTokens] = fields.getAll('once')
+  if (
+    !currentStyle ||
+    extraStyles.length ||
+    extraTokens.length ||
+    !/^\d+$/.test(once) ||
+    !styles.includes(currentStyle)
+  ) {
+    return
+  }
+
+  return { fields, styles, currentStyle }
+}
+
 /** 只读取设置页的忽略节点计数；该页的忽略主题计数不可靠 */
 export function parseIgnoredNodeCount(html: string): number {
   const $ = cheerio.load(html)

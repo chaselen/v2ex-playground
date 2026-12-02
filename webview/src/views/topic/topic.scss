@@ -219,16 +219,30 @@
 
 .reply-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   margin-bottom: 4px;
 }
 
 .reply-heading-actions {
   display: flex;
+  max-inline-size: 100%;
   align-items: center;
   gap: 6px;
+}
+
+.reply-thread-style-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
 }
 
 .reply-empty-state {

@@ -5,7 +5,9 @@ import { TopicPanelController } from './TopicPanelController'
 import { createV2exWebviewPanel } from './webviewPanel'
 
 const mocks = vi.hoisted(() => ({
+  collect: vi.fn(),
   postReply: vi.fn(),
+  updateReplyThreadStyle: vi.fn(),
   getDetail: vi.fn(),
   getCachedSummary: vi.fn(),
   post: vi.fn(),
@@ -19,7 +21,8 @@ vi.mock('@/global', () => ({
   default: {
     context: { globalState: { get: mocks.getCachedSummary } },
     V2ex: {
-      topics: { postReply: mocks.postReply, getDetail: mocks.getDetail },
+      account: { updateReplyThreadStyle: mocks.updateReplyThreadStyle },
+      topics: { collect: mocks.collect, postReply: mocks.postReply, getDetail: mocks.getDetail },
       hasLoginSession: () => true
     }
   }
@@ -93,6 +96,75 @@ test('includes cached summary availability when loading the topic', async () => 
   await view.rpc_loadReplyPage(2)
 
   expect(view.rpc_ready()).toMatchObject({ status: 'topic', hasCachedSummary: true })
+})
+
+test('saving the reply style reloads the current reply page without a new history entry', async () => {
+  const onPageChanged = vi.fn()
+  const view = controller(onPageChanged)
+  await view.rpc_loadReplyPage(2)
+  mocks.getDetail.mockResolvedValueOnce({
+    id: 1,
+    title: '话题',
+    node: { name: '' },
+    replyCurrentPage: 2,
+    replyThreadStyle: 'd'
+  })
+  mocks.post.mockClear()
+
+  await expect(view.rpc_updateReplyThreadStyle('d')).resolves.toEqual({})
+
+  expect(mocks.updateReplyThreadStyle).toHaveBeenCalledExactlyOnceWith('d')
+  expect(mocks.getDetail).toHaveBeenLastCalledWith(1, 2)
+  expect(onPageChanged).toHaveBeenLastCalledWith(2, false)
+  expect(mocks.post).toHaveBeenCalledOnce()
+  expect(view.rpc_ready()).toMatchObject({
+    status: 'topic',
+    topic: { replyCurrentPage: 2, replyThreadStyle: 'd' }
+  })
+})
+
+test('keeps the current reply page when reloading after a confirmed save fails', async () => {
+  const view = controller()
+  await view.rpc_loadReplyPage(2)
+  mocks.getDetail.mockRejectedValueOnce(new Error('网络中断'))
+
+  await expect(view.rpc_updateReplyThreadStyle('d')).resolves.toMatchObject({
+    refreshError: expect.stringContaining('已保存')
+  })
+  expect(view.rpc_ready()).toMatchObject({ status: 'topic', topic: { replyCurrentPage: 2 } })
+})
+
+test('a late collection response reloads its details with the newly saved reply style', async () => {
+  const view = controller()
+  const topic = {
+    id: 1,
+    title: '话题',
+    node: { name: '' },
+    replyCurrentPage: 2,
+    replyThreadStyle: 'off',
+    isCollected: false
+  }
+  const updatedStyle = { ...topic, replyThreadStyle: 'd' }
+  mocks.getDetail.mockResolvedValueOnce(topic)
+  await view.rpc_loadReplyPage(2)
+
+  let finishOldDetail!: (value: typeof topic) => void
+  mocks.getDetail.mockReturnValueOnce(
+    new Promise(resolve => {
+      finishOldDetail = resolve
+    })
+  )
+  const collecting = view.rpc_collectTopic(1, 2)
+  await vi.waitFor(() => expect(mocks.getDetail).toHaveBeenCalledTimes(2))
+
+  mocks.getDetail.mockResolvedValueOnce(updatedStyle)
+  await view.rpc_updateReplyThreadStyle('d')
+  mocks.getDetail.mockResolvedValueOnce({ ...updatedStyle, isCollected: true })
+  finishOldDetail({ ...topic, isCollected: true })
+
+  await expect(collecting).resolves.toMatchObject({ replyThreadStyle: 'd', isCollected: true })
+  expect(view.rpc_ready().topic).toMatchObject({ replyThreadStyle: 'd', isCollected: true })
+  expect(mocks.collect).toHaveBeenCalledOnce()
 })
 
 test('loads the page returned by successful publication, including when posting from a preview', async () => {

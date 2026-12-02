@@ -1,7 +1,17 @@
 import { getLinkMenuItems } from '@/components/linkMenuItems'
 import { useBrowseSettings } from '@/hooks/useBrowseSettings'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ScrollArea, Alert, Button, Toast } from '@/components/ui'
+import {
+  BadgeInfo,
+  List,
+  ListTree,
+  MessageSquareQuote,
+  MessagesSquare,
+  TextQuote,
+  Workflow,
+  type LucideIcon
+} from 'lucide-react'
+import { ScrollArea, Alert, Button, Select, Spinner, Toast } from '@/components/ui'
 import { normalizeHtml } from '@/core/contentEnhancement'
 import { usePanelScrollPosition } from '@/components/PanelAddressBar'
 import PageSkeleton from '@/components/PageSkeleton'
@@ -15,8 +25,9 @@ import { loadCancellableShareImages } from './shareImageBatches'
 import TopicContentDialog, { topicContentLabels } from './TopicContentDialog'
 import TopicManagementPopover from './TopicManagementPopover'
 import useTopicDetailController from './useTopicDetailController'
+import { replyThreadStyleLabels } from './replyTree'
 import { getPanelPageUrl } from '@extension/shared/panelHistory'
-import type { TopicDetail, TopicContentAction } from '@extension/v2ex/types'
+import type { ReplyThreadStyle, TopicDetail, TopicContentAction } from '@extension/v2ex/types'
 import type {
   TopicPanelRpcCommands,
   TopicPanelViewState,
@@ -25,6 +36,31 @@ import type {
 
 /** 话题面板 VS Code 通信客户端 */
 const vscode = createVsCodeClient<TopicPanelRpcCommands, TopicPanelWebviewEvents>()
+
+const replyThreadStyleIcons: Record<ReplyThreadStyle, LucideIcon> = {
+  off: List,
+  a: TextQuote,
+  b: BadgeInfo,
+  c: MessagesSquare,
+  d: ListTree,
+  f: Workflow,
+  h: MessageSquareQuote
+}
+
+const replyThreadStyleOptions = (
+  Object.entries(replyThreadStyleLabels) as [ReplyThreadStyle, string][]
+).map(([value, label]) => {
+  const Icon = replyThreadStyleIcons[value]
+  return {
+    value,
+    label: (
+      <span className="reply-thread-style-label">
+        <Icon aria-hidden="true" />
+        <span>{label}</span>
+      </span>
+    )
+  }
+})
 
 /**
  * 话题页面应用
@@ -42,6 +78,7 @@ export default function TopicApp() {
   const [contentAction, setContentAction] = useState<TopicContentAction>()
   const [showShareDialog, setShowShareDialog] = useState(false)
   const [showSummary, setShowSummary] = useState(false)
+  const [savingReplyThreadStyle, setSavingReplyThreadStyle] = useState(false)
   const topicScrollRef = useRef<HTMLDivElement | null>(null)
   const imgurImageFailureHandledRef = useRef(false)
   const topic = state.topic
@@ -77,6 +114,22 @@ export default function TopicApp() {
 
   /** 加载主面板回复页 */
   const loadReplyPage = useCallback((replyPage: number) => vscode.loadReplyPage(replyPage), [])
+
+  /** 保存账号设置后，由扩展同步当前回复页 */
+  async function updateReplyThreadStyle(value: string) {
+    const style = replyThreadStyleOptions.find(option => option.value === value)?.value
+    if (!style || style === topic?.replyThreadStyle || savingReplyThreadStyle) return
+
+    setSavingReplyThreadStyle(true)
+    try {
+      const { refreshError } = await vscode.updateReplyThreadStyle(style)
+      if (refreshError) Toast.warning(refreshError)
+    } catch (err) {
+      Toast.error((err as Error).message || '回复列表模式保存失败')
+    } finally {
+      setSavingReplyThreadStyle(false)
+    }
+  }
 
   const topicController = useTopicDetailController({
     topic,
@@ -200,6 +253,25 @@ export default function TopicApp() {
       {state.status === 'topic' && topicController && (
         <TopicDetailView
           controller={topicController}
+          replyThreadStyleControl={
+            state.canOperate ? (
+              <>
+                {savingReplyThreadStyle && (
+                  <Spinner className="reply-loading-spinner" aria-label="正在切换回复列表模式" />
+                )}
+                <Select
+                  fitContent
+                  selectionIndicator="highlight"
+                  size="small"
+                  aria-label="回复列表模式"
+                  value={topicController.topic.replyThreadStyle}
+                  options={replyThreadStyleOptions}
+                  disabled={savingReplyThreadStyle}
+                  onValueChange={value => void updateReplyThreadStyle(value)}
+                />
+              </>
+            ) : undefined
+          }
           authorActions={
             state.canOperate && (
               <>
