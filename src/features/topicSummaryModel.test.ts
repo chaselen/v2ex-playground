@@ -335,6 +335,46 @@ test.each([
   }
 })
 
+test('an abort closes an active SSE response while the model is silent', async () => {
+  const server = createServer((request, response) => {
+    request.resume()
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.write('data: {"choices":[{"delta":{"content":"部分摘要"}}]}\n\n')
+  })
+  server.listen(0, '127.0.0.1')
+  try {
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Expected a local port')
+    const abort = new AbortController()
+    const model = await createTopicSummaryModel(
+      {
+        protocol: 'openai',
+        endpoint: `http://127.0.0.1:${address.port}/v1/chat/completions`,
+        model: 'fixture-model'
+      },
+      abort.signal
+    )
+    const connection = once(server, 'connection')
+    const output = await model.stream({ instructions: '总结', source: '话题文字' })
+    const iterator = output[Symbol.asyncIterator]()
+    await expect(iterator.next()).resolves.toMatchObject({ value: '部分摘要', done: false })
+
+    const [socket] = await connection
+    const closed = once(socket, 'close')
+    const pending = iterator.next()
+    abort.abort(new Error('模型长时间没有新输出'))
+
+    await expect(pending).rejects.toThrow('读取模型输出失败')
+    await closed
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve, reject) =>
+      server.close(error => (error ? reject(error) : resolve()))
+    )
+  }
+})
+
 test.each([
   {
     status: 400,

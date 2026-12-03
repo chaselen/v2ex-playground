@@ -1,6 +1,12 @@
-import { beforeEach, expect, test, vi } from 'vitest'
+import { once } from 'node:events'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { updateRecentBrowseTopic } from '@/features/recentBrowse'
 import { setRemotePanelIcon } from '@/features/panelIcon'
+import {
+  createTopicSummaryModel,
+  getTopicSummaryTarget,
+  type TopicSummaryModel
+} from '@/features/topicSummaryModel'
 import { TopicPanelController } from './TopicPanelController'
 import { createV2exWebviewPanel } from './webviewPanel'
 
@@ -51,6 +57,10 @@ vi.mock('@/features/topicShareImage', () => ({
 }))
 vi.mock('@/features/recentBrowse', () => ({ updateRecentBrowseTopic: vi.fn() }))
 vi.mock('@/features/panelIcon', () => ({ setRemotePanelIcon: vi.fn() }))
+vi.mock('@/features/topicSummaryModel', () => ({
+  createTopicSummaryModel: vi.fn(),
+  getTopicSummaryTarget: vi.fn()
+}))
 vi.mock('@/features/connectivityCheck', () => ({ checkImgurConnectivity: vi.fn() }))
 vi.mock('@/core/imageUpload', () => ({ uploadImage: vi.fn() }))
 
@@ -96,6 +106,104 @@ test('includes cached summary availability when loading the topic', async () => 
   await view.rpc_loadReplyPage(2)
 
   expect(view.rpc_ready()).toMatchObject({ status: 'topic', hasCachedSummary: true })
+})
+
+describe('topic summary timeouts', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  async function startSummary(stream: (signal: AbortSignal) => TopicSummaryModel['stream']) {
+    const target = { protocol: 'openai', endpoint: 'https://example.test', model: 'test' } as const
+    vi.mocked(getTopicSummaryTarget).mockReturnValue(target)
+    vi.mocked(createTopicSummaryModel).mockImplementation(async (_, signal) => ({
+      name: target.model,
+      fits: async () => true,
+      stream: stream(signal)
+    }))
+    mocks.getDetail.mockResolvedValue({
+      id: 1,
+      title: '话题',
+      content: '主楼',
+      appends: [],
+      replies: [],
+      replyCount: 0,
+      replyCurrentPage: 1,
+      replyTotalPage: 1
+    })
+    const view = controller()
+    await view.rpc_loadReplyPage(1)
+    view.rpc_startTopicSummary('summary', target)
+    await vi.advanceTimersByTimeAsync(0)
+    return view
+  }
+
+  test('allows 60 seconds for the first output even while waiting for response headers', async () => {
+    await startSummary(signal => async () => {
+      await once(signal, 'abort')
+      signal.throwIfAborted()
+      throw new Error('Expected the request to be aborted')
+    })
+
+    const signal = vi.mocked(createTopicSummaryModel).mock.lastCall![1]
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal.aborted).toBe(true)
+    expect(mocks.post).toHaveBeenLastCalledWith('topicSummaryUpdated', {
+      requestId: 'summary',
+      update: { status: 'error', message: '等待模型首次输出超时，请重试' }
+    })
+  })
+
+  test('continues past 120 seconds with progress and times out 30 seconds after the last real output', async () => {
+    await startSummary(signal => async (_, onThinking) => ({
+      async *[Symbol.asyncIterator]() {
+        await new Promise(resolve => setTimeout(resolve, 55_000))
+        onThinking?.('思考')
+        await new Promise(resolve => setTimeout(resolve, 25_000))
+        onThinking?.('继续思考')
+        await new Promise(resolve => setTimeout(resolve, 25_000))
+        yield '首段正文'
+        await new Promise(resolve => setTimeout(resolve, 25_000))
+        yield '后续正文'
+        await new Promise(resolve => setTimeout(resolve, 25_000))
+        onThinking?.('')
+        yield ' '
+        await once(signal, 'abort')
+      }
+    }))
+
+    const signal = vi.mocked(createTopicSummaryModel).mock.lastCall![1]
+    await vi.advanceTimersByTimeAsync(130_000)
+    expect(mocks.post).toHaveBeenLastCalledWith('topicSummaryUpdated', {
+      requestId: 'summary',
+      update: { status: 'chunk', text: '后续正文' }
+    })
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal.aborted).toBe(true)
+    expect(mocks.post).toHaveBeenLastCalledWith('topicSummaryUpdated', {
+      requestId: 'summary',
+      update: { status: 'error', message: '模型长时间没有新输出，请重试' }
+    })
+  })
+
+  test('clears the timeout when the user stops generation', async () => {
+    const view = await startSummary(signal => async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield '部分正文'
+        await once(signal, 'abort')
+      }
+    }))
+
+    view.rpc_cancelTopicSummary('summary')
+    expect(vi.getTimerCount()).toBe(0)
+    expect(mocks.post).toHaveBeenLastCalledWith('topicSummaryUpdated', {
+      requestId: 'summary',
+      update: { status: 'canceled' }
+    })
+  })
 })
 
 test('saving the reply style reloads the current reply page without a new history entry', async () => {

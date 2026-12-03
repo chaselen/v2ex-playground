@@ -57,6 +57,9 @@ import {
 /** 用户屏蔽关系操作 */
 type MemberBlockAction = 'block' | 'unblock'
 
+const summaryFirstOutputTimeout = 60_000
+const summaryIdleTimeout = 30_000
+
 /**
  * 话题面板外部依赖
  */
@@ -327,13 +330,22 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
     abort: AbortController
   ) {
     const { signal } = abort
-    const timer = setTimeout(() => abort.abort(new Error('总结生成超时，请重试')), 120_000)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refreshIdleTimeout = (text: string) => {
+      if (!text.trim()) return
+      clearTimeout(timer)
+      timer = setTimeout(
+        () => abort.abort(new Error('模型长时间没有新输出，请重试')),
+        summaryIdleTimeout
+      )
+    }
     const post = (update: TopicSummaryUpdate) => {
       if (this.summaryRequest?.abort === abort) {
         this.rpc.post('topicSummaryUpdated', { requestId, update })
       }
     }
     const onAbort = () => {
+      clearTimeout(timer)
       post(
         signal.reason instanceof Error && signal.reason.name !== 'AbortError'
           ? { status: 'error', message: signal.reason.message }
@@ -359,12 +371,18 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
       signal.throwIfAborted()
       post({ status: 'waiting', model: model.name, coverage })
       let summary = ''
+      timer = setTimeout(
+        () => abort.abort(new Error('等待模型首次输出超时，请重试')),
+        summaryFirstOutputTimeout
+      )
       const output = await model.stream(input, text => {
         if (signal.aborted) return
+        refreshIdleTimeout(text)
         post({ status: 'thinking', text })
       })
       for await (const text of output) {
         signal.throwIfAborted()
+        refreshIdleTimeout(text)
         summary += text
         if (text) post({ status: 'chunk', text })
       }

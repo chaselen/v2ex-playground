@@ -27,7 +27,6 @@ export interface TopicSummaryModel {
   stream(input: SummaryInput, onThinking?: (text: string) => void): Promise<TopicSummaryStream>
 }
 
-const requestTimeout = 60_000
 const customInputLimit = 18_000
 const anthropicMaxOutputTokens = 2048
 
@@ -157,7 +156,6 @@ async function requestCompatibleModel(
       {
         headers: { Accept: 'text/event-stream', ...request.headers },
         signal,
-        timeout: requestTimeout,
         maxRedirects: 0,
         responseType: 'stream'
       }
