@@ -166,6 +166,26 @@ describe('member selectors on captured Chinese pages', () => {
     }
   )
 
+  it('reads the login requirement for a member topic list', () => {
+    const message = '根据 SuzhaharCan 的设置，主题列表只有在你登录之后才可查看'
+    const $ = cheerio.load(`
+      <main id="Main">
+        <div class="box">
+          <div class="cell_tabs">SuzhaharCan</div>
+          <div class="cell">
+            <table><tr><td class="topic_content"><span class="gray">${message}</span></td></tr></table>
+          </div>
+        </div>
+      </main>
+    `)
+
+    expect(parseMemberContent($, 'topics', 1)).toMatchObject({
+      hidden: true,
+      message,
+      topics: []
+    })
+  })
+
   it('does not borrow the next reply body when one is missing', () => {
     const $ = cheerio.load(`<div id="Main"><div class="box">
       <div class="dock_area"><span class="gray"><a href="/t/1">first</a></span></div>

@@ -41,11 +41,11 @@ describe('V2exClient members', { concurrent: false }, () => {
     expectMemberInfo(member)
   })
 
-  test('handles hidden member topic list', async () => {
+  test('handles a member topic list hidden from guests', async () => {
     const hiddenTopics = await client.members.getContent('suzhaharcan')
 
     expect(hiddenTopics.hidden).toBe(true)
-    expect(hiddenTopics.message).toMatch(/hidden|隐藏/)
+    expect(hiddenTopics.message).toMatch(/主题列表被隐藏|主题列表只有在你登录之后才可查看/)
     expectMemberContent(hiddenTopics)
   })
 

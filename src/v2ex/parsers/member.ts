@@ -178,7 +178,11 @@ function parseMemberTopicMessage($: cheerio.CheerioAPI, topicBox: CheerioSelecti
   const hiddenText = topicBox
     .find('.topic_content')
     .not('.reply_content *, .topic_content .topic_content')
-    .filter((_, element) => /topics list is hidden|主题列表被隐藏/.test($(element).text()))
+    .filter((_, element) =>
+      /topics list is hidden|主题列表被隐藏|主题列表只有在你登录之后才可查看/.test(
+        $(element).text()
+      )
+    )
     .first()
     .text()
     .trim()
