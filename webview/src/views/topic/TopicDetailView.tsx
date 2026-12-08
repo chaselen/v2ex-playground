@@ -652,7 +652,7 @@ export default function TopicDetailView({
         {topic.content ? (
           <EnhancedHtmlContent
             as="section"
-            className="topic-content"
+            className="topic-content topic-body"
             html={topic.content}
             showImages={showImages}
             onTopicPreview={onTopicPreview}

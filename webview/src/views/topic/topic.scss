@@ -146,6 +146,16 @@
   @include topic-content-shared.article;
 }
 
+:is(.topic-body, .topic-append > .topic-content) img:not(.v2ex-emoticon-image) {
+  max-height: min(55vh, 480px);
+  object-fit: contain;
+}
+
+:is(.reply .topic-content, .thread-preview > .topic-content) img:not(.v2ex-emoticon-image) {
+  max-height: min(40vh, 320px);
+  object-fit: contain;
+}
+
 .topic-outdated-notice {
   margin: 0 0 20px;
   padding: 8px 12px;
