@@ -26,11 +26,13 @@
       {
         "command": "v2ex.openPage",
         "title": "打开页面",
+        "category": "V2EX",
         "icon": "$(go-to-file)"
       },
       {
         "command": "v2ex.search",
         "title": "搜索",
+        "category": "V2EX",
         "icon": "$(search)"
       },
       {
@@ -97,14 +99,6 @@
       "commandPalette": [
         {
           "command": "v2ex.clearCache",
-          "when": "false"
-        },
-        {
-          "command": "v2ex.openPage",
-          "when": "false"
-        },
-        {
-          "command": "v2ex.search",
           "when": "false"
         },
         {
