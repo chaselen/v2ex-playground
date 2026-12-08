@@ -56,6 +56,7 @@ const model: TopicSummaryModel = {
 
 test('starts from page one, de-duplicates reply IDs and reports the sampled range', async () => {
   const first = topic(1, [{ floor: '1', userName: 'op', content: '<p>第一条</p>' }])
+  first.content = '第一回复页的旧正文'
   const second = topic(2, [
     { floor: '1', content: '重复回复' },
     { floor: '2', content: '<img src="https://example.test/image">' },
@@ -72,7 +73,7 @@ test('starts from page one, de-duplicates reply IDs and reports the sampled rang
   ])
   const loadPage = vi.fn(async (page: number) => [first, second, third][page - 1])
   const result = await prepareTopicSummary(second, loadPage, model, new AbortController().signal)
-  expect(loadPage.mock.calls).toEqual([[1], [2], [3]])
+  expect(loadPage.mock.calls).toEqual([[1], [3]])
   expect(result.input.source).toBe(
     [
       '标题：测试话题',
@@ -188,6 +189,52 @@ test.each([80, 12, 1])(
     expect(loadPage).not.toHaveBeenCalled()
   }
 )
+
+test.each([10, 11])(
+  'restarts on pagination changes and keeps only a continuous set of replies (later count: %i)',
+  async laterCount => {
+    const current = topic(1, [{ floor: '1', content: '旧版首楼回复' }])
+    const second = { ...topic(2, [{ floor: '2', content: '第二页回复' }]), replyCount: 10 }
+    const first = { ...topic(1, [{ floor: '1', content: '新版首楼回复' }]), replyCount: 10 }
+    first.content = '补取页的正文'
+    const third = { ...topic(3, [{ floor: '3', content: '第三页回复' }]), replyCount: laterCount }
+    const loadPage = vi.fn(async (page: number) => [first, second, third][page - 1])
+
+    const result = await prepareTopicSummary(current, loadPage, model, new AbortController().signal)
+
+    expect(loadPage.mock.calls).toEqual([
+      [2],
+      [1, { matchPagination: second }],
+      [3, { matchPagination: second }]
+    ])
+    expect(result.input.source).toContain('主楼：主楼文字')
+    expect(result.input.source).not.toContain('补取页的正文')
+    expect(result.input.source).not.toContain('旧版首楼回复')
+    expect(result.input.source).toContain('新版首楼回复')
+    expect(result.input.source).toContain('第二页回复')
+    expect(result.input.source.includes('第三页回复')).toBe(laterCount === 10)
+    expect(result.coverage).toMatchObject({
+      pages: laterCount === 10 ? 3 : 2,
+      replies: laterCount === 10 ? 3 : 2,
+      totalReplies: 10,
+      truncated: true
+    })
+  }
+)
+
+test('summarizes only the main post when replies change again before page one is collected', async () => {
+  const current = topic(1, [{ floor: '1', content: '旧回复' }])
+  const first = { ...topic(1, [{ floor: '1', content: '新回复' }]), replyCount: 10 }
+  const second = { ...topic(2, []), replyCount: 9 }
+  const loadPage = vi.fn(async (page: number) => [first, second][page - 1])
+
+  const result = await prepareTopicSummary(current, loadPage, model, new AbortController().signal)
+
+  expect(result.input.source).toContain('主楼：主楼文字')
+  expect(result.input.source).not.toContain('旧回复')
+  expect(result.input.source).not.toContain('新回复')
+  expect(result.coverage).toMatchObject({ pages: 0, replies: 0, truncated: true })
+})
 
 test('stops collecting when canceled while fetching a page', async () => {
   const abort = new AbortController()

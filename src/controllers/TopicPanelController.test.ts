@@ -108,6 +108,77 @@ test('includes cached summary availability when loading the topic', async () => 
   expect(view.rpc_ready()).toMatchObject({ status: 'topic', hasCachedSummary: true })
 })
 
+test.each([0, 1, 2])('handles model retry after %i pagination changes', async paginationChanges => {
+  const target = { protocol: 'openai', endpoint: 'https://example.test', model: 'test' } as const
+  const stream = vi.fn().mockRejectedValue(new Error('模型请求失败'))
+  vi.mocked(getTopicSummaryTarget).mockReturnValue(target)
+  vi.mocked(createTopicSummaryModel).mockResolvedValue({
+    name: target.model,
+    fits: async () => true,
+    stream
+  })
+  let replyCount = 3
+  mocks.getDetail.mockImplementation(async (_, page) => {
+    if (paginationChanges === 2 && page === 2 && replyCount === 4) replyCount++
+    return {
+      id: 1,
+      title: '话题',
+      content: '主楼',
+      node: { name: '' },
+      appends: [],
+      replies: [],
+      replyCount,
+      replyCurrentPage: page,
+      replyTotalPage: 3
+    }
+  })
+
+  const view = controller()
+  await view.load(1)
+  await view.rpc_loadReplyPage(2)
+  if (paginationChanges > 0) replyCount++
+  for (const requestId of ['initial', 'retry', 'refreshed']) {
+    if (requestId !== 'initial') mocks.getDetail.mockClear()
+    if (requestId === 'refreshed') await view.rpc_refresh()
+    view.rpc_startTopicSummary(requestId, target)
+    await vi.waitFor(() =>
+      expect(mocks.post).toHaveBeenLastCalledWith('topicSummaryUpdated', {
+        requestId,
+        update: { status: 'error', message: '模型请求失败' }
+      })
+    )
+    if (requestId === 'initial') {
+      expect(mocks.getDetail.mock.calls).toEqual(
+        paginationChanges > 0
+          ? [
+              [1, 1],
+              [1, 2],
+              [1, 3],
+              [1, 1],
+              [1, 2]
+            ]
+          : [
+              [1, 1],
+              [1, 2],
+              [1, 3]
+            ]
+      )
+    }
+    if (requestId === 'retry') {
+      const requestedPages = mocks.getDetail.mock.calls.map(([, page]) => page)
+      expect(requestedPages).toEqual(paginationChanges === 2 ? [1, 2, 3] : [])
+    }
+    if (requestId === 'refreshed')
+      expect(mocks.getDetail.mock.calls).toEqual([
+        [1, 2],
+        [1, 1],
+        [1, 3]
+      ])
+  }
+
+  expect(stream).toHaveBeenCalledTimes(3)
+})
+
 describe('topic summary timeouts', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())

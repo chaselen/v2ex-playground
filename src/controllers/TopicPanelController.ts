@@ -29,6 +29,8 @@ import {
 } from '@/features/topicShareImage'
 import {
   getCachedTopicSummary,
+  hasSameReplyPagination,
+  maxTopicSummaryReplyPages,
   prepareTopicSummary,
   saveTopicSummary
 } from '@/features/topicSummary'
@@ -128,6 +130,7 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
   private pendingReplyPage?: { page: number; addEntry: boolean }
   private replyThreadStyleRevision = 0
   private readonly shareImageLoader: TopicShareImageLoader
+  private summaryReplyPages = new Map<number, Promise<TopicDetail>>()
   private summaryRequest?: { id: string; abort: AbortController }
 
   /**
@@ -174,9 +177,8 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
    * 加载当前话题
    */
   async load(page = 1) {
-    this.detail.replyCurrentPage = page
     try {
-      await this.loadTopicPage('full')
+      await this.loadTopicPage('full', this.pendingReplyPage?.page ?? page)
     } catch (err) {
       logger.error('话题详情加载失败', err, { topicId: this.topicId })
     }
@@ -187,6 +189,7 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
    */
   refreshForAuthChange() {
     this.summaryRequest?.abort.abort()
+    this.summaryReplyPages = new Map()
     this.memberQuickInfoCache.clear()
     this.loadTopicPage('full').catch(err => {
       logger.error('话题登录态刷新失败', err, { topicId: this.topicId })
@@ -197,7 +200,12 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
    * 渲染话题详情
    * @param topicDetail 话题详情
    */
-  render(topicDetail: TopicDetail, addEntry = false) {
+  render(topicDetail: TopicDetail, addEntry = false, preserveSummaryPages = false) {
+    if (!preserveSummaryPages) this.summaryReplyPages = new Map()
+    const page = topicDetail.replyCurrentPage
+    if (page >= 1 && page <= maxTopicSummaryReplyPages) {
+      this.summaryReplyPages.set(page, Promise.resolve(topicDetail))
+    }
     this.onPageChanged?.(topicDetail.replyCurrentPage, addEntry)
     this.postViewState({
       status: 'topic',
@@ -330,6 +338,7 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
     abort: AbortController
   ) {
     const { signal } = abort
+    const replyPages = this.summaryReplyPages
     let timer: ReturnType<typeof setTimeout> | undefined
     const refreshIdleTimeout = (text: string) => {
       if (!text.trim()) return
@@ -356,19 +365,37 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
     try {
       const model = await createTopicSummaryModel(target, signal)
       signal.throwIfAborted()
-      const { input, coverage } = await prepareTopicSummary(
+      const { input, coverage, paginationChangedAgain } = await prepareTopicSummary(
         topic,
-        async page => {
-          try {
-            return await G.V2ex.topics.getDetail(topic.id, page)
-          } catch {
-            throw new Error('读取话题回复失败，请重试')
+        async (page, options) => {
+          const cached = replyPages.get(page)
+          if (cached) {
+            const detail = await cached
+            signal.throwIfAborted()
+            if (!options || hasSameReplyPagination(detail, options.matchPagination)) return detail
           }
+
+          const request = G.V2ex.topics.getDetail(topic.id, page).then(
+            detail => {
+              if (detail.replyCurrentPage !== page && replyPages.get(page) === request) {
+                replyPages.delete(page)
+              }
+              return detail
+            },
+            () => {
+              if (replyPages.get(page) === request) replyPages.delete(page)
+              throw new Error('读取话题回复失败，请重试')
+            }
+          )
+          replyPages.set(page, request)
+          return request
         },
         model,
         signal
       )
       signal.throwIfAborted()
+      // 多次分页变化后，下一次重试重新读取缺页，避免继续沿用旧分页
+      if (paginationChangedAgain) replyPages.clear()
       post({ status: 'waiting', model: model.name, coverage })
       let summary = ''
       timer = setTimeout(
@@ -718,6 +745,11 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
     try {
       const detail = await G.V2ex.topics.getDetail(this.topicId, replyPage)
       if (requestId !== this.topicPageRequestId) return
+      const previous = this.detail
+      const preserveSummaryPages =
+        mode === 'pagination' &&
+        previous.id === detail.id &&
+        hasSameReplyPagination(previous, detail)
       this.detail = detail
 
       if (mode !== 'pagination') {
@@ -729,7 +761,7 @@ export class TopicPanelController implements WebviewPageRpcController<TopicPanel
           logger.error('话题面板图标更新失败', err)
         )
       }
-      this.render(detail, addEntry)
+      this.render(detail, addEntry, preserveSummaryPages)
       return detail
     } catch (err) {
       if (requestId !== this.topicPageRequestId) return

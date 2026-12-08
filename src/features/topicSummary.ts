@@ -4,7 +4,8 @@ import type { TopicSummaryCoverage, TopicSummaryResult } from '@/shared/topicVie
 import type { TopicDetail, TopicReply } from '@/v2ex'
 import type { TopicSummaryModel } from './topicSummaryModel'
 
-const maxReplyPages = 3
+/** 摘要最多从第一页连续读取的回复页数 */
+export const maxTopicSummaryReplyPages = 3
 const maxMainTextLength = 12_000
 const maxReplyTextLength = 4_000
 const maxParentQuoteLength = 80
@@ -57,21 +58,28 @@ function plainText(html: string) {
     .trim()
 }
 
+/** 判断两页回复的分页信息是否一致 */
+export function hasSameReplyPagination(first: TopicDetail, second: TopicDetail): boolean {
+  return (
+    first.replyCount === second.replyCount &&
+    first.replyTotalPage === second.replyTotalPage &&
+    first.replyThreadStyle === second.replyThreadStyle
+  )
+}
+
 /** 从第一页取连续回复，在模型输入预算和页数上限内构建总结材料 */
 export async function prepareTopicSummary(
   current: TopicDetail,
-  loadPage: (page: number) => Promise<TopicDetail>,
+  loadPage: (page: number, options?: { matchPagination: TopicDetail }) => Promise<TopicDetail>,
   model: TopicSummaryModel,
   signal: AbortSignal
 ) {
   signal.throwIfAborted()
-  const first = current.replyCurrentPage === 1 ? current : await loadPage(1)
-  signal.throwIfAborted()
-  const header = [`标题：${first.title}`]
-  if (first.authorName) header.push(`发帖人：@${first.authorName}`)
+  const header = [`标题：${current.title}`]
+  if (current.authorName) header.push(`发帖人：@${current.authorName}`)
   const main = [
-    `主楼：${plainText(first.content)}`,
-    ...first.appends.map(append => `附言：${plainText(append.content)}`)
+    `主楼：${plainText(current.content)}`,
+    ...current.appends.map(append => `附言：${plainText(append.content)}`)
   ].join('\n')
   let mainLength = Math.min(main.length, maxMainTextLength)
   const replies: string[] = []
@@ -95,18 +103,42 @@ export async function prepareTopicSummary(
 
   let pages = 0
   let trimmedReply = false
-  for (let page = 1; page <= Math.min(first.replyTotalPage, maxReplyPages); page++) {
+  let replySnapshot = current
+  let restarted = false
+  let paginationChangedAgain = false
+  while (pages < Math.min(replySnapshot.replyTotalPage, maxTopicSummaryReplyPages)) {
     signal.throwIfAborted()
-    const detail = page === 1 ? first : await loadPage(page)
+    const page = pages + 1
+    const detail =
+      page === replySnapshot.replyCurrentPage
+        ? replySnapshot
+        : restarted
+          ? await loadPage(page, { matchPagination: replySnapshot })
+          : await loadPage(page)
     signal.throwIfAborted()
-    if (detail.replyCurrentPage !== page) break
+    if (detail.replyCurrentPage !== page || !hasSameReplyPagination(detail, replySnapshot)) {
+      if (restarted) {
+        paginationChangedAgain = true
+        break
+      }
+      // 分页变化后从第一页重新收集，正文仍使用主页面已加载的版本
+      restarted = true
+      replySnapshot = detail
+      pages = 0
+      replies.length = 0
+      selected.length = 0
+      seen.clear()
+      trimmedReply = false
+      continue
+    }
 
     const batch = detail.replies.flatMap(reply => {
       if (seen.has(reply.replyId)) return []
       seen.add(reply.replyId)
       const text = plainText(reply.content)
       if (!text) return []
-      const isOp = reply.isOp || (Boolean(first.authorName) && reply.userName === first.authorName)
+      const isOp =
+        reply.isOp || (Boolean(current.authorName) && reply.userName === current.authorName)
       const author = reply.userName ? `@${reply.userName}` : '作者未知'
       const role = isOp ? '，楼主' : ''
       const target = parentLabel(reply.parent)
@@ -170,14 +202,15 @@ export async function prepareTopicSummary(
 
   const coverage: TopicSummaryCoverage = {
     pages,
-    totalPages: first.replyTotalPage,
+    totalPages: replySnapshot.replyTotalPage,
     replies: replies.length,
-    totalReplies: first.replyCount,
+    totalReplies: replySnapshot.replyCount,
     truncated:
+      paginationChangedAgain ||
       mainLength < main.length ||
       trimmedReply ||
-      pages < first.replyTotalPage ||
-      replies.length < first.replyCount
+      pages < replySnapshot.replyTotalPage ||
+      replies.length < replySnapshot.replyCount
   }
-  return { input: input(), coverage }
+  return { input: input(), coverage, paginationChangedAgain }
 }
