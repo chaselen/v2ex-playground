@@ -49,6 +49,8 @@ interface ReplyListProps {
   style: ReplyThreadStyle
   topicId: number
   showImages?: boolean
+  /** 在阅读区的引用回复里提供 Base64 解码 */
+  decodeBase64?: boolean
   /** 隐藏头像时仍为树形连线保留紧凑的独立区域 */
   showAvatar?: boolean
   onTopicPreview?: OpenTopicPreview
@@ -71,6 +73,7 @@ export default function ReplyList({
   style,
   topicId,
   showImages = true,
+  decodeBase64 = false,
   showAvatar = true,
   onTopicPreview,
   onLoadPage,
@@ -344,6 +347,7 @@ export default function ReplyList({
         <EnhancedHtmlContent
           className="topic-content"
           html={transformHtml(target.content)}
+          data-base64-content={!isStatic && decodeBase64 ? '' : undefined}
           showImages={showImages}
           onTopicPreview={onTopicPreview}
         />
@@ -400,6 +404,7 @@ export default function ReplyList({
         <EnhancedHtmlContent
           className="topic-content"
           html={transformHtml(target.content)}
+          data-base64-content={!isStatic && decodeBase64 ? '' : undefined}
           showImages={showImages}
           onTopicPreview={onTopicPreview}
         />

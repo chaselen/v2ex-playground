@@ -1262,6 +1262,10 @@
   z-index: 1110;
 }
 
+.v2ex-floating-positioner--anchored[data-anchor-hidden] {
+  visibility: hidden;
+}
+
 .v2ex-floating-positioner--image-preview {
   z-index: 1310;
 }
@@ -1290,6 +1294,14 @@
   max-width: min(360px, calc(100vw - 16px));
   padding: 10px;
   border-radius: var(--v2ex-radius-md);
+}
+
+.v2ex-popover__title {
+  margin: 0 4px 2px 0;
+  color: var(--v2ex-muted-fg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .v2ex-tooltip__arrow,

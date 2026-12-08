@@ -358,6 +358,7 @@ export default function TopicDetailView({
           <EnhancedHtmlContent
             className="topic-content reply-content"
             html={displayContent}
+            data-base64-content=""
             showImages={showImages}
             onTopicPreview={onTopicPreview}
           />
@@ -654,6 +655,7 @@ export default function TopicDetailView({
             as="section"
             className="topic-content topic-body"
             html={topic.content}
+            data-base64-content=""
             showImages={showImages}
             onTopicPreview={onTopicPreview}
           />
@@ -700,6 +702,7 @@ export default function TopicDetailView({
               </h2>
               <EnhancedHtmlContent
                 html={append.content}
+                data-base64-content=""
                 showImages={showImages}
                 onTopicPreview={onTopicPreview}
               />
@@ -757,6 +760,7 @@ export default function TopicDetailView({
             topicId={topic.id}
             replies={topic.replies}
             style={topic.replyThreadStyle}
+            decodeBase64
             showAvatar={showAvatar}
             showImages={showImages}
             onTopicPreview={onTopicPreview}

@@ -16,6 +16,7 @@ import { normalizeHtml } from '@/core/contentEnhancement'
 import { usePanelScrollPosition } from '@/components/PanelAddressBar'
 import PageSkeleton from '@/components/PageSkeleton'
 import PageContextMenu from '@/components/PageContextMenu'
+import Base64SelectionAction from './Base64SelectionAction'
 import { createVsCodeClient, resolveWebviewUrl, subscribeWebviewState } from '@/core/vscode'
 import TopicDetailView from './TopicDetailView'
 import TopicPreviewModal from './TopicPreviewModal'
@@ -307,6 +308,7 @@ export default function TopicApp() {
   return (
     <>
       <PageContextMenu items={getLinkMenuItems(topicUrl, topic?.title)}>{content}</PageContextMenu>
+      {topic && <Base64SelectionAction key={`base64-selection-${topic.id}`} />}
       {contentAction && topic && state.canOperate && (
         <TopicContentDialog
           key={`${topic.id}:${contentAction}`}

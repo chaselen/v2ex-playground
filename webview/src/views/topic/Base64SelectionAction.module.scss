@@ -1,0 +1,32 @@
+.popup:global(.v2ex-popover) {
+  padding: 8px 6px 5px 10px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result {
+  min-width: 0;
+  max-height: min(180px, 40vh);
+  overflow: auto;
+  font-family: var(--v2ex-code-font-family);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.copy:global(.v2ex-button) {
+  flex: none;
+  min-width: 68px;
+}
+
+.error {
+  display: block;
+  margin-top: 4px;
+  color: var(--v2ex-danger-fg);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
