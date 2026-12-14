@@ -92,6 +92,47 @@ describe('AuthService login validation', () => {
   })
 })
 
+test('loads and submits a redirected signin form with cookies scoped to its host', async () => {
+  const pageUrl = 'https://edge.v2ex.com/signin'
+  const session = new V2exSession()
+  const http = (session as unknown as { http: AxiosInstance }).http
+  const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+    const response = { config, status: 200, statusText: 'OK', headers: {} }
+    if (config.method === 'post') {
+      return { ...response, status: 302, headers: { location: '/2fa' }, data: '' }
+    }
+    if (config.url?.startsWith('/_captcha?')) {
+      return { ...response, headers: { 'content-type': 'image/png' }, data: Buffer.from([1]) }
+    }
+    return {
+      ...response,
+      headers: { 'set-cookie': ['challenge=fixture; Path=/; Secure'] },
+      request: { res: { responseUrl: pageUrl } },
+      data: `<form method="post" action="/signin">
+        <input type="text" name="user"><input type="password" name="pass">
+        <img src="/_captcha"><input type="text" name="captcha">
+        <input name="once" value="123"><input name="next" value="/">
+      </form>`
+    }
+  })
+  http.defaults.adapter = adapter
+  const service = new AuthService(session)
+
+  await expect(service.loadSigninChallenge()).resolves.toBe('data:image/png;base64,AQ==')
+  await expect(
+    service.submitPasswordLogin({ username: 'example', password: 'fixture', captcha: 'code' })
+  ).resolves.toBeUndefined()
+
+  const [, [image], [submit]] = adapter.mock.calls
+  expect(new URL(image.url!, image.baseURL).origin).toBe('https://edge.v2ex.com')
+  expect(new URL(submit.url!, submit.baseURL).href).toBe(pageUrl)
+  for (const request of [image, submit]) {
+    expect(request.headers.get('referer')).toBe(pageUrl)
+    expect(request.headers.get('cookie')).toBe('challenge=fixture')
+  }
+  expect(submit.maxRedirects).toBe(0)
+})
+
 test('recognizes the final cooldown URL even when its HTML cannot be parsed and skips captcha loading', async () => {
   const session = new V2exSession()
   const http = (session as unknown as { http: AxiosInstance }).http

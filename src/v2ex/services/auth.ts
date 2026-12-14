@@ -14,17 +14,18 @@ import {
 
 /** V2EX 认证领域服务 */
 export class AuthService {
-  private signinForm?: SigninForm
+  private signinChallenge?: { form: SigninForm; pageUrl: URL }
 
   constructor(private readonly session: V2exSession) {}
 
   /** 表单和图片始终使用同一 CookieJar；刷新后旧挑战失效 */
   async loadSigninChallenge(): Promise<string> {
-    this.signinForm = undefined
+    this.signinChallenge = undefined
     try {
       const response = await this.session.get<string>('/signin')
       const { data } = response
-      if (isV2exSessionPath(new URL(getResponseUrl(response)), '/signin/cooldown')) {
+      const pageUrl = new URL(getResponseUrl(response))
+      if (isV2exSessionPath(pageUrl, '/signin/cooldown')) {
         // 优先从中文冷却页提取说明，页面结构变化时仍明确报告受限
         try {
           parseSigninForm(data)
@@ -33,16 +34,20 @@ export class AuthService {
         }
         throw new LoginCooldownError()
       }
+      if (!isV2exSessionPath(pageUrl, '/signin')) {
+        throw new Error('无法识别 V2EX 登录页面，请尝试 Cookie 登录')
+      }
       const form = parseSigninForm(data)
       const image = await this.session.get<ArrayBuffer>(`/_captcha?now=${Date.now()}`, {
+        baseURL: pageUrl.origin,
         responseType: 'arraybuffer',
-        headers: { Referer: `${this.session.baseUrl}/signin` }
+        headers: { Referer: pageUrl.href }
       })
       const contentType = getHeader(image.headers, 'content-type')?.split(';')[0]
       if (!contentType || !/^image\/(png|jpeg|gif|webp)$/.test(contentType)) {
         throw new Error('验证码图片加载失败，请重试')
       }
-      this.signinForm = form
+      this.signinChallenge = { form, pageUrl }
       return `data:${contentType};base64,${Buffer.from(image.data).toString('base64')}`
     } catch (error) {
       if (error instanceof LoginCooldownError) throw error
@@ -57,12 +62,13 @@ export class AuthService {
 
   /** 提交一次登录挑战，不自动重试包含密码的 POST */
   async submitPasswordLogin(input: PasswordLoginInput): Promise<void> {
-    const form = this.signinForm
-    this.signinForm = undefined
-    if (!form) throw new Error('登录验证码已失效，请刷新后重试')
+    const challenge = this.signinChallenge
+    this.signinChallenge = undefined
+    if (!challenge) throw new Error('登录验证码已失效，请刷新后重试')
     if (!input.username.trim() || !input.password || !input.captcha.trim())
       throw new Error('请填写账号、密码和验证码')
     try {
+      const { form, pageUrl } = challenge
       const response = await this.session.post<string>(
         '/signin',
         new URLSearchParams({
@@ -73,10 +79,11 @@ export class AuthService {
           next: form.next
         }),
         {
+          baseURL: pageUrl.origin,
           maxRedirects: 0,
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
-            Referer: `${this.session.baseUrl}/signin`
+            Referer: pageUrl.href
           },
           validateStatus: status => status >= 200 && status < 400,
           v2exSkipTwoFactor: true
@@ -84,7 +91,7 @@ export class AuthService {
       )
       const location = getHeader(response.headers, 'location')
       if (response.status === 302 && location) {
-        const target = new URL(location, this.session.baseUrl)
+        const target = new URL(location, pageUrl)
         if (isV2exSessionPath(target, '/signin/cooldown')) throw new LoginCooldownError()
         if (isV2exSessionPath(target, '/') || isV2exSessionPath(target, '/2fa')) return
       }

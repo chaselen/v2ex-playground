@@ -11,11 +11,9 @@ const signedOut =
   '<div id="Main"><div class="box">V2EX › 登出 你已经完全登出，没有任何个人信息留在这台电脑上。</div></div>'
 const input = { username: ' new-user ', password: 'secret + &', captcha: ' abc ' }
 
-let handle: (
-  config: InternalAxiosRequestConfig
-) =>
-  | { status?: number; headers?: AxiosResponse['headers']; data?: unknown }
-  | Promise<{ status?: number; headers?: AxiosResponse['headers']; data?: unknown }>
+type MockResponse = Partial<Pick<AxiosResponse, 'status' | 'headers' | 'data' | 'request'>>
+
+let handle: (config: InternalAxiosRequestConfig) => MockResponse | Promise<MockResponse>
 let requests: InternalAxiosRequestConfig[]
 let clients: V2exClient[]
 
@@ -129,9 +127,12 @@ describe('password login candidates', () => {
     attempt.dispose()
   })
 
-  test('does not replay the password POST when login redirects to two-factor verification', async () => {
+  test('completes two-factor verification after an edge signin without replaying the password POST', async () => {
+    const signinUrl = 'https://edge.v2ex.com/signin'
     const original = handle
     handle = config => {
+      if (config.url === '/signin' && config.method === 'get')
+        return { data: form, request: { res: { responseUrl: signinUrl } } }
       if (config.url === '/signin' && config.method === 'post')
         return {
           status: 302,
@@ -141,8 +142,11 @@ describe('password login candidates', () => {
         config.url === '/?tab=all' &&
         String(config.headers.get('Cookie')).includes('A2=new') &&
         !String(config.headers.get('Cookie')).includes('A2O=verified')
-      )
+      ) {
+        expect(config.baseURL).toBe('https://www.v2ex.com')
+        expect(config.headers.get('Cookie')).toBe('A2=new')
         return { status: 302, headers: { location: '/2fa' } }
+      }
       if (config.url === '/poll_once') return { data: '43' }
       if (config.url === '/2fa')
         return {
@@ -151,7 +155,9 @@ describe('password login candidates', () => {
         }
       return original(config)
     }
+    const save = vi.fn(async () => {})
     const instance = new V2exClient('A2=old', {
+      loginCookieStore: { load: async () => 'A2=old', save },
       onTwoFactorRequired: async verification => {
         await verification.submitCode('123456')
         return true
@@ -161,10 +167,11 @@ describe('password login candidates', () => {
     const attempt = instance.createPasswordLogin()
     await attempt.loadChallenge()
     await expect(attempt.submit(input)).resolves.toBe('authenticated')
-    expect(
-      requests.filter(config => config.url === '/signin' && config.method === 'post')
-    ).toHaveLength(1)
+    const posts = requests.filter(config => config.url === '/signin' && config.method === 'post')
+    expect(posts).toHaveLength(1)
+    expect(new URL('/signin', posts[0].baseURL).href).toBe(signinUrl)
     expect(instance.getLoginCookie()).toBe('A2=new; A2O=verified')
+    expect(save).toHaveBeenLastCalledWith('A2=new; A2O=verified')
     attempt.dispose()
   })
 

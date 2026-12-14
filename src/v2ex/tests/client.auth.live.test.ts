@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import axios from 'axios'
 import { V2exClient } from '../client'
+import { getResponseUrl, isV2exSessionPath } from '../clientUtils'
 import { LoginCooldownError } from '../types'
 import { normalizeLoginCookie } from '../cookie'
 import { V2exSession, V2EX_REQUEST_HEADERS, V2EX_REQUEST_TIMEOUT } from '../session'
@@ -62,6 +63,8 @@ describe('V2exClient authentication', () => {
   test('reads the live signin error list after its empty hidden problem container', async () => {
     const session = new V2exSession()
     const page = await session.get<string>('/signin')
+    const pageUrl = new URL(getResponseUrl(page))
+    expect(isV2exSessionPath(pageUrl, '/signin')).toBe(true)
     const form = parseSigninForm(page.data)
     const response = await session.post<string>(
       '/signin',
@@ -73,9 +76,10 @@ describe('V2exClient authentication', () => {
         next: form.next
       }),
       {
+        baseURL: pageUrl.origin,
         maxRedirects: 0,
         v2exSkipTwoFactor: true,
-        headers: { Referer: `${session.baseUrl}/signin` }
+        headers: { Referer: pageUrl.href }
       }
     )
     const problem = parseAuthProblem(response.data)
@@ -85,23 +89,27 @@ describe('V2exClient authentication', () => {
   })
 
   test('reads the live cooldown page or its unrestricted redirect without attempting login', async () => {
-    // 未受限 IP 会跳回登录页；直接观察响应，避免将正常跳转当作会话失效
+    // 直接观察源站跳转，避免 V2exSession 将跳回登录页视为会话失效
     const response = await axios.get<string>('https://www.v2ex.com/signin/cooldown', {
       headers: V2EX_REQUEST_HEADERS,
       timeout: V2EX_REQUEST_TIMEOUT,
-      maxRedirects: 0,
-      validateStatus: status => status === 200 || status === 302
+      maxRedirects: 3,
+      beforeRedirect: ({ href }) => {
+        const target = new URL(href)
+        expect(
+          isV2exSessionPath(target, '/signin/cooldown') || isV2exSessionPath(target, '/signin')
+        ).toBe(true)
+      }
     })
-    if (response.status === 302) {
-      expect(new URL(response.headers.location, 'https://www.v2ex.com').href).toBe(
-        'https://www.v2ex.com/signin'
-      )
-      const page = await new V2exSession().get<string>('/signin')
-      expect(parseSigninForm(page.data).once).toMatch(/^\d+$/)
-    } else {
-      expect(() => parseSigninForm(response.data)).toThrow(LoginCooldownError)
-      expect(() => parseSigninForm(response.data)).toThrow('至多 1 天')
+    const pageUrl = new URL(getResponseUrl(response))
+    expect(response.status).toBe(200)
+    if (isV2exSessionPath(pageUrl, '/signin')) {
+      expect(parseSigninForm(response.data).once).toMatch(/^\d+$/)
+      return
     }
+    expect(isV2exSessionPath(pageUrl, '/signin/cooldown')).toBe(true)
+    expect(() => parseSigninForm(response.data)).toThrow(LoginCooldownError)
+    expect(() => parseSigninForm(response.data)).toThrow('至多 1 天')
   })
 
   const v2exCookie = process.env.V2EX_COOKIE
