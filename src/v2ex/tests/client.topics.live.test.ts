@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
+import { isAxiosError } from 'axios'
 import { load } from 'cheerio/slim'
 import { V2exClient } from '../client'
+import { getHeader } from '../clientUtils'
 import { expectNode, expectTopic, expectTopicDetail } from './client.liveTestAssertions'
 import { readFileSync } from 'node:fs'
 
@@ -269,26 +271,26 @@ describe('V2exClient authenticated topic requests', () => {
     expect(iframe.attr('allowfullscreen')).toBeDefined()
   })
 
+  const replyMarkdown = [
+    '# 标题',
+    '',
+    '> 引用',
+    '',
+    '- 列表',
+    '',
+    '```ts',
+    'const value = 1',
+    '```',
+    '',
+    '| A | B |',
+    '| - | - |',
+    '| 1 | 2 |'
+  ].join('\n')
+
   authTest('previews markdown reply syntax with V2EX_COOKIE', async () => {
+    const image = 'https://i.imgur.com/ray6huh.jpeg'
     const html = await client.topics.previewContent(
-      [
-        '# 标题',
-        '',
-        '> 引用',
-        '',
-        '- 列表',
-        '',
-        '```ts',
-        'const value = 1',
-        '```',
-        '',
-        '| A | B |',
-        '| - | - |',
-        '| 1 | 2 |',
-        '',
-        '<img src="x" onerror="alert(1)">',
-        '<a href="javascript:alert(2)" onclick="alert(3)">危险链接</a>'
-      ].join('\n'),
+      `${replyMarkdown}\n\n![图片](${image})\n\n[主题链接](/t/1249137)`,
       'reply'
     )
 
@@ -297,10 +299,39 @@ describe('V2exClient authenticated topic requests', () => {
     expect(html).toContain('<ul>')
     expect(html).toContain('<code class="language-ts">')
     expect(html).toContain('<table>')
+    const $ = load(html)
+    expect($('img.embedded_image').attr('src')).toBe(image)
+    expect($('a[href="/t/1249137"]').text()).toBe('主题链接')
+  })
+
+  authTest('rejects or filters unsafe HTML in markdown reply previews', async () => {
+    const sample = [
+      replyMarkdown,
+      '',
+      '<img src="x" onerror="alert(1)">',
+      '<a href="javascript:alert(2)" onclick="alert(3)">危险链接</a>'
+    ].join('\n')
+
+    let html: string
+    try {
+      html = await client.topics.previewContent(sample, 'reply')
+    } catch (error) {
+      if (
+        !isAxiosError(error) ||
+        error.response?.status !== 403 ||
+        getHeader(error.response.headers, 'cf-mitigated') === 'challenge'
+      ) {
+        throw error
+      }
+      console.info('V2EX 拒绝了回复预览安全样本（HTTP 403），本次未验证 HTML 过滤')
+      return
+    }
+
     expect(html).toContain('<img class="embedded_image"')
     expect(html).toContain('<a>危险链接</a>')
     expect(html).not.toContain('onerror')
     expect(html).not.toContain('onclick')
     expect(html).not.toContain('javascript:')
+    console.info('V2EX 返回了回复预览 HTML，危险属性和协议过滤断言均通过')
   })
 })
