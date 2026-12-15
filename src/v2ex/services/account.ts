@@ -105,6 +105,11 @@ export class AccountService {
     return this.accountOverview || createEmptyAccountOverview()
   }
 
+  /** 读取最近一次从页面解析的在线人数 */
+  getCachedOnlineCount(): number | undefined {
+    return this.onlineCount
+  }
+
   /** 获取在线人数 */
   async getOnlineCount(options: { force?: boolean } = {}): Promise<number | undefined> {
     if (!options.force && this.onlineCount !== undefined) return this.onlineCount

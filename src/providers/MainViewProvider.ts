@@ -41,6 +41,8 @@ import {
 } from '@/shared/webview'
 import type { AccountOverview } from '@/v2ex'
 
+const ONLINE_COUNT_UPDATE_INTERVAL_MS = 60_000
+
 /**
  * 更新视图标题并兼容不同编辑器的标题渲染方式
  * @param view Webview 视图
@@ -65,7 +67,6 @@ export default class MainViewProvider
   private _webviewReady = false
   private _pendingSelectedTab?: MainPanelTabKey
   private _accountOverviewChangedDisposable?: { dispose: () => void }
-  private _onlineCountChangedDisposable?: { dispose: () => void }
   private _dailySignInStatusDisposable?: { dispose: () => void }
   private _topicReadDisposable?: { dispose: () => void }
   private _windowStateDisposable?: { dispose: () => void }
@@ -100,10 +101,7 @@ export default class MainViewProvider
     this._accountOverviewChangedDisposable = G.V2ex.account.onAccountOverviewChanged(
       (overview, oldOverview) => this._handleAccountOverviewChanged(overview, oldOverview)
     )
-    this._onlineCountChangedDisposable?.dispose()
-    this._onlineCountChangedDisposable = G.V2ex.account.onOnlineCountChanged(onlineCount =>
-      this._updateOnlineCountTitle(onlineCount)
-    )
+    this._bindOnlineCountTitle(webviewView)
     this._dailySignInStatusDisposable?.dispose()
     this._dailySignInStatusDisposable = onDailySignInStatusChanged(data =>
       this._rpc?.post('dailySignInStatusChanged', data)
@@ -133,8 +131,6 @@ export default class MainViewProvider
       visibilityDisposable.dispose()
       this._accountOverviewChangedDisposable?.dispose()
       this._accountOverviewChangedDisposable = undefined
-      this._onlineCountChangedDisposable?.dispose()
-      this._onlineCountChangedDisposable = undefined
       this._dailySignInStatusDisposable?.dispose()
       this._dailySignInStatusDisposable = undefined
       this._topicReadDisposable?.dispose()
@@ -262,16 +258,51 @@ export default class MainViewProvider
     })
   }
 
-  /**
-   * 更新视图标题区在线人数
-   * @param onlineCount 在线人数
-   */
-  private _updateOnlineCountTitle(onlineCount?: number): void {
-    if (!this._view) {
-      return
+  /** 合并浏览时采集到的人数变化，并在侧栏恢复可见时读取最新值 */
+  private _bindOnlineCountTitle(view: vscode.WebviewView): void {
+    const account = G.V2ex.account
+    let lastUpdate: number | undefined
+    let displayedCount: number | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const cancelPendingUpdate = () => {
+      clearTimeout(timer)
+      timer = undefined
     }
 
-    updateViewTitle(this._view, onlineCount === undefined ? undefined : `${onlineCount} 人在线`)
+    const updateTitle = () => {
+      timer = undefined
+      const count = account.getCachedOnlineCount()
+      if (!view.visible || count === undefined || count === displayedCount) return
+
+      updateViewTitle(view, `${count} 人在线`)
+      displayedCount = count
+      lastUpdate = performance.now()
+    }
+
+    const countDisposable = account.onOnlineCountChanged(() => {
+      if (!view.visible || timer !== undefined) return
+
+      const delay =
+        lastUpdate === undefined
+          ? 0
+          : ONLINE_COUNT_UPDATE_INTERVAL_MS - (performance.now() - lastUpdate)
+      if (delay <= 0) {
+        updateTitle()
+      } else {
+        timer = setTimeout(updateTitle, delay)
+      }
+    })
+    const visibilityDisposable = view.onDidChangeVisibility(() => {
+      cancelPendingUpdate()
+      if (view.visible) updateTitle()
+    })
+    view.onDidDispose(() => {
+      cancelPendingUpdate()
+      visibilityDisposable.dispose()
+      countDisposable.dispose()
+    })
+    updateTitle()
   }
 
   /**
